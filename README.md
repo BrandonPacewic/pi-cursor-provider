@@ -136,6 +136,7 @@ After loading the extension you can manage auth without leaving Pi. These comman
 | `/cursor-status` | Show Cursor authentication status (runs `agent status`) |
 | `/cursor-logout` | Log out of Cursor (runs `agent logout`) |
 | `/cursor-permissions` | Choose workspace trust and write access for this Pi process |
+| `/cursor-models` | Run `agent models` again and refresh the model list without restarting Pi |
 
 When a Cursor model is selected without `CURSOR_AGENT_TRUST=1`, interactive Pi prompts for workspace permissions before the first request. The choice updates the current Pi process only; use the environment variables below for a persistent default.
 
@@ -187,11 +188,21 @@ At startup the extension runs `agent models` to discover the **account-specific*
 
 ### Model synchronization
 
-New Cursor models are picked up automatically when Pi starts. In an existing interactive session, run `/reload` to refresh them. This requires the installed Cursor Agent CLI and your account to expose the model through `agent models`; updating this npm package is normally unnecessary.
+New Cursor models are picked up automatically when Pi starts. In an existing interactive session, run `/cursor-models` to refresh them. This requires the installed Cursor Agent CLI and your account to expose the model through `agent models`; updating this npm package is normally unnecessary.
 
-Cursor CLI now exposes many parameterized variants (effort, thinking, fast). The provider **groups them into families** so `/model` stays usable — for example `claude-opus-4-8-thinking-high-fast` is registered as `cursor/claude-opus-4-8`. Pi's reasoning level is mapped back to the matching CLI variant.
+Cursor lists one id per variant, and a variant is a point on three axes: effort (none, low, medium, high, xhigh, max), thinking (on or off) and speed (fast). The provider registers one Pi model per **lane** so that every variant can be chosen:
 
-If discovery fails (e.g. the CLI is not installed, not authenticated, or times out), only the built-in `auto` fallback is registered — no crash, no stale model list.
+| Lane | Pi model id | What it holds |
+|---|---|---|
+| main | `<family>` | Every variant of the family. Pi's thinking level picks the effort and whether thinking is on. |
+| fast | `<family>-fast` | Only the `-fast` variants of the family. |
+| no-thinking | `<family>-no-thinking` | The non-thinking effort ladder, for a family that also has thinking variants and whose main lane cannot reach it. |
+
+For example `claude-opus-5-5-high-fast` is `cursor/claude-opus-5-5-fast` at thinking level `high`. Fast and no-thinking lanes have `Fast` or `No Thinking` in their name, so `/model` shows what each one is. Old ids such as `claude-sonnet-4-6` still resolve to the current family.
+
+If a variant cannot be reached by any lane, Pi shows a warning at startup and `/cursor-models` reports it, so a new Cursor naming scheme is noticed instead of silently missing a model.
+
+If discovery fails (the CLI is not installed, not authenticated, or times out), only the built-in `auto` fallback is registered, Pi shows a warning with the reason, and `/cursor-models` tries again.
 
 To see the models currently available to your account:
 
@@ -201,11 +212,9 @@ agent models
 
 Models with thinking or multiple effort variants are marked as reasoning models in Pi. The CLI does not expose token limits, so unknown models use conservative 200k / 32k defaults.
 
-Old ids such as `claude-sonnet-4-6` or `sonnet-4.6` still resolve to the current family.
-
 ### Model reference table
 
-Subset of families. Use the **Family ID** with `/model cursor/<id>`. The live list comes from `agent models`.
+Subset of families. Use the **Family ID** with `/model cursor/<id>`, and add `-fast` or `-no-thinking` for the other lanes. The live list comes from `agent models`.
 
 | Family ID | Example CLI ids | Name |
 |---|---|---|
@@ -237,6 +246,8 @@ Subset of families. Use the **Family ID** with `/model cursor/<id>`. The live li
 | `CURSOR_AGENT_FORCE` | *(disabled)* | Set to `1` to pass `--force`, allowing writes in print mode. Can also be changed with `/cursor-permissions`. |
 | `CURSOR_AGENT_TRUST` | *(disabled)* | Set to `1` to pass `--trust --approve-mcps`. Interactive Pi prompts when needed; `/cursor-permissions` changes it again. |
 | `CURSOR_AGENT_TIMEOUT_MS` | `600000` | Maximum duration of one CLI request; values below 1000 are ignored. |
+| `CURSOR_AGENT_DISCOVERY_TIMEOUT_MS` | `15000` | Maximum duration of `agent models`; values below 1000 are ignored. |
+| `CURSOR_PI_SYSTEM_PROMPT` | `filtered` | What Pi's system prompt becomes for Cursor: `filtered` sends project instructions (AGENTS.md), skills and the working directory but not Pi's own tool text; `full` sends everything; `off` sends nothing. |
 
 Example:
 
@@ -258,7 +269,7 @@ agent --print --output-format stream-json --stream-partial-output \
 # CURSOR_AGENT_TIMEOUT_MS sets a per-request timeout (default: 600000)
 ```
 
-The prompt is written to **stdin** (not argv) so long sessions do not hit Linux `MAX_ARG_STRLEN` / `E2BIG`. The CLI's NDJSON stdout is read line-by-line; streaming `assistant` deltas are mapped to Pi `text_*` events, and `tool_call` events become `thinking_*` traces. Duplicate buffered flushes (`model_call_id` / final flush without `timestamp_ms`) are skipped; growing text snapshots are converted to suffixes.
+The prompt is written to **stdin** (not argv) so long sessions do not hit Linux `MAX_ARG_STRLEN` / `E2BIG`. The CLI's NDJSON stdout is read line-by-line; streaming `assistant` deltas are mapped to Pi `text_*` events, `thinking` events to `thinking_*` events, and `tool_call` events to Pi tool rows (see [Tool calls](#tool-calls)). Duplicate buffered flushes (`model_call_id` / final flush without `timestamp_ms`) are skipped; growing text snapshots are converted to suffixes.
 
 - **Multi-turn context**: The first request serialises the full Pi history as a prefixed transcript (`[User] / [Assistant] / [Tool result]`). Later requests resume the returned Cursor chat with `--resume <session_id>` and send only the latest user message. The chat ID is stored with its workspace in the Pi session and is discarded after compaction, tree navigation, forking, or a workspace mismatch. If resume fails before producing text, the provider rebuilds the chat once from the full Pi context.
 - **Safety defaults**: writes and MCP auto-approval are disabled. Set `CURSOR_AGENT_FORCE=1` to allow writes, and `CURSOR_AGENT_TRUST=1` to trust the workspace and approve MCP tools.
@@ -269,26 +280,33 @@ The prompt is written to **stdin** (not argv) so long sessions do not hit Linux 
 
 ## Tool calls
 
-When the Cursor CLI uses tools (Read, Write, Shell, Grep, Ls, Glob, etc.) during a turn, the extension shows them as **Pi thinking traces** between assistant paragraphs — not as `⏳` lines mixed into the answer text.
+Cursor runs its own tools (Shell, Read, Edit, Grep, Glob, and so on). The provider shows each one as an ordinary Pi tool row, drawn by Pi's own renderers, so a shell command looks like a bash call and a file change like an edit with a diff. Cursor's reasoning shows as Pi thinking.
 
-The **Cursor CLI executes all tools** itself. They are not emitted as Pi `toolCall` blocks, because Pi would otherwise try to run them again. Hide thinking in Pi if you only want the final prose.
+How it works:
 
-Supported Cursor CLI tools that appear in Pi's output:
+- Each Cursor tool call becomes a `toolCall` block on the assistant message, using one of the proxy tools `cursor_bash`, `cursor_read`, `cursor_write`, `cursor_edit`, `cursor_find`, `cursor_grep`, `cursor_ls`, `cursor_delete` or `cursor_tool`.
+- Cursor has already run the tool. The proxy tools do nothing but return the result Cursor reported, and they tell Pi not to call the model again for it. Pi never runs the work a second time.
+- A command that failed is shown as a failed row. A call that never finished shows that Cursor ended before it did.
+- A file Cursor created is a `write` row, a file it changed is an `edit` row with a diff. Output over Pi's usual limits is cut the way Pi cuts it.
+- The proxy tools are active only while a Cursor model is selected, so no other model is offered them.
+- Cursor's internal tool discovery (`getMcpTools`) is not shown.
 
-| CLI event key | Display name |
+| Cursor tool call | Pi row |
 |---|---|
-| `shellToolCall` | Shell |
-| `readToolCall` | Read |
-| `editToolCall` | Edit |
-| `writeToolCall` | Write |
-| `deleteToolCall` | Delete |
-| `grepToolCall` | Grep |
-| `globToolCall` | Glob |
-| `lsToolCall` | Ls |
-| `todoToolCall` | Todo |
-| `webFetchToolCall` | WebFetch |
-| `webSearchToolCall` | WebSearch |
-| `function` (MCP / generic) | tool `name` from the payload |
+| `shellToolCall` | bash |
+| `readToolCall` | read |
+| `editToolCall` | write (new file) or edit (changed file) |
+| `globToolCall` | find |
+| `grepToolCall` | grep |
+| `lsToolCall` | ls |
+| `deleteToolCall` | delete |
+| `function`, `webFetchToolCall`, `webSearchToolCall`, and any other | one line with the tool name and its main argument |
+
+Limits to know about:
+
+- Pi draws all of a message's text and thinking above its tool rows, so a Cursor answer that has text between tool calls shows that text together, then the rows.
+- Pi runs a message's tools only after the message ends, so rows show as pending while Cursor works and fill in together at the end.
+- When a whole transcript is replayed to Cursor (a new chat, or after compaction), tool calls are included and the output of Cursor's own tools is cut to 2,000 characters.
 
 ---
 

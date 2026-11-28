@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- **Tool calls**: Cursor's tool calls are Pi tool rows (`toolCall` blocks with proxy tools and Pi's own renderers) instead of text in a thinking block, and Cursor's `thinking` events are Pi thinking. The full output of each call is no longer dumped into the message.
+- **Models**: one Pi model per lane (`<family>`, `<family>-fast`, `<family>-no-thinking`) so every variant `agent models` lists can be chosen.
+- **System prompt**: Pi 0.86 sends the prompt as structured sections. Project instructions, skills and the working directory reach Cursor again, without Pi's own tool text (`CURSOR_PI_SYSTEM_PROMPT` selects `filtered`, `full` or `off`).
+- **Packages**: `@earendil-works` scope; Pi packages are optional peer dependencies.
+
+### Added
+
+- `/cursor-models` refreshes the model list; a warning says when discovery failed or a variant cannot be selected.
+- `CURSOR_AGENT_DISCOVERY_TIMEOUT_MS`.
+
 ## [0.3.0]
 
 ### Changed
