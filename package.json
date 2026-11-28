@@ -41,6 +41,7 @@
     "models.ts",
     "cursor-tool-rows.ts",
     "cursor-tools.ts",
+    "cursor-usage.ts",
     "README.md",
     "README.zh-CN.md",
     "LICENSE",

@@ -51,11 +51,17 @@ import {
   mapCall,
   mapResult,
   needsResultToChooseRow,
+  offersTools,
   toolCallId,
   toolKey,
   toolResults,
   unfinishedResult,
 } from "./cursor-tools.ts";
+import {
+  ModelCallCounter,
+  parseCursorUsage,
+  requestUsage,
+} from "./cursor-usage.ts";
 import {
   type CursorModelDef,
   ModelCatalog,
@@ -364,6 +370,8 @@ interface CursorResultEvent {
   subtype: string;
   duration_ms: number;
   session_id?: string;
+  /** Tokens summed over every model call of the run, see cursor-usage.ts. */
+  usage?: unknown;
 }
 
 interface CursorSessionState {
@@ -470,7 +478,14 @@ function streamCursorCli(
         "agent";
 
       const workspacePath = process.cwd();
-      const prompt = session.chatId
+      // A request that offers no tools is a one-off, such as the summary Pi asks for
+      // when it compacts or switches branches. It carries all the text it works on
+      // in one message, so it runs in a chat of its own. Resumed, that text would be
+      // piled onto the conversation's chat (past the point where Haiku's price
+      // steps up, for one) and the summary's question and answer would stay in it.
+      const oneShot = !offersTools(context);
+      const chatId = oneShot ? undefined : session.chatId;
+      const prompt = chatId
         ? await serializeLatestUserMessage(context, promptTempFiles)
         : await serializeContext(context, promptTempFiles);
       const reasoningLevel = (options as { reasoning?: string })?.reasoning;
@@ -487,7 +502,7 @@ function streamCursorCli(
         workspacePath,
       ];
 
-      if (session.chatId) args.push("--resume", session.chatId);
+      if (chatId) args.push("--resume", chatId);
 
       if (process.env["CURSOR_AGENT_TRUST"] === "1") {
         args.push("--trust", "--approve-mcps");
@@ -521,6 +536,8 @@ function streamCursorCli(
       let currentBlockText = "";
       let segmentText = "";
       let responseSessionId: string | undefined;
+      let runUsage: ReturnType<typeof parseCursorUsage>;
+      const modelCalls = new ModelCallCounter();
       let malformedLines = 0;
       // Cursor's tool calls, by Cursor's call id, until Pi has a block for each one.
       const toolCalls = new Map<
@@ -692,6 +709,7 @@ function streamCursorCli(
         if (event.type === "result") {
           responseSessionId =
             (event as CursorResultEvent).session_id || responseSessionId;
+          runUsage = parseCursorUsage((event as CursorResultEvent).usage);
           return;
         }
 
@@ -707,6 +725,9 @@ function streamCursorCli(
 
         if (event.type === "tool_call") {
           const tce = event as CursorToolCallEvent;
+          // Count every call, hidden ones too: each is a model call.
+          if (tce.subtype === "started") modelCalls.toolStarted();
+          else if (tce.subtype === "completed") modelCalls.toolCompleted();
           const cliKey = toolKey(tce.tool_call);
           if (!cliKey || isHiddenCall(cliKey)) return;
           const payload = tce.tool_call[cliKey] as CursorToolPayload;
@@ -760,7 +781,7 @@ function streamCursorCli(
 
           if (code !== 0 || timedOut) {
             if (
-              session.chatId &&
+              chatId &&
               allowResumeFallback &&
               !timedOut &&
               !hasVisibleOutput()
@@ -805,7 +826,11 @@ function streamCursorCli(
             return;
           }
 
-          if (responseSessionId && responseSessionId !== session.chatId) {
+          if (
+            !oneShot &&
+            responseSessionId &&
+            responseSessionId !== session.chatId
+          ) {
             session.chatId = responseSessionId;
             session.workspace = workspacePath;
             session.dirty = true;
@@ -815,6 +840,13 @@ function streamCursorCli(
             if (call.piId && !call.done) {
               toolResults.set(call.piId, unfinishedResult());
             }
+          }
+          // Pi reads usage as one request's size, so give it the average call.
+          if (runUsage) {
+            Object.assign(
+              output.usage,
+              requestUsage(runUsage, modelCalls.calls),
+            );
           }
           const reason = output.content.some(
             (block) => block.type === "toolCall",

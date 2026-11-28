@@ -1,0 +1,5 @@
+{"type":"system","subtype":"init","apiKeySource":"login","cwd":"/work","session_id":"29b548d1-b08e-4018-a146-5a100ee9044f","model":"Claude Haiku 5.5 300K Low No Thinking","permissionMode":"default"}
+{"type":"user","message":{"role":"user","content":[{"type":"text","text":"Reply with the single word ok. Do not use any tools."}]},"session_id":"29b548d1-b08e-4018-a146-5a100ee9044f"}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"ok"}]},"session_id":"29b548d1-b08e-4018-a146-5a100ee9044f","timestamp_ms":1795843827318}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"ok"}]},"session_id":"29b548d1-b08e-4018-a146-5a100ee9044f"}
+{"type":"result","subtype":"success","duration_ms":1289,"duration_api_ms":1289,"is_error":false,"result":"ok","session_id":"29b548d1-b08e-4018-a146-5a100ee9044f","request_id":"fdb4b54c-b160-486b-8d09-66fcffdd9126","usage":{"inputTokens":4,"outputTokens":4,"cacheReadTokens":47230,"cacheWriteTokens":76}}

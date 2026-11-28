@@ -620,3 +620,27 @@ export class ToolResultStore {
 
 /** The one store the stream writes and the proxy tools read. */
 export const toolResults = new ToolResultStore();
+
+/**
+ * Whether a request offers tools, which is what tells a turn of the conversation from
+ * a one-off such as the summary Pi asks for when it compacts.
+ *
+ * Pi 0.86 declares the tools in the transcript, as `toolsAdded` on a system message,
+ * and leaves `context.tools` out; older Pi versions pass `context.tools`. A summary
+ * has a system message of its own with neither.
+ */
+export function offersTools(context: {
+  tools?: readonly unknown[];
+  messages: readonly unknown[];
+}): boolean {
+  if ((context.tools?.length ?? 0) > 0) return true;
+  return context.messages.some((message) => {
+    const { role, toolsAdded } = message as {
+      role?: unknown;
+      toolsAdded?: unknown;
+    };
+    return (
+      role === "system" && Array.isArray(toolsAdded) && toolsAdded.length > 0
+    );
+  });
+}

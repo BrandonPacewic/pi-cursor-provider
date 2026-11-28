@@ -90,6 +90,18 @@ export const STATIC_MODELS: CursorModelDef[] = [
   },
 ];
 
+/**
+ * Cursor bills a request at a higher rate once its input passes a size, and Pi
+ * decides when to compact from the model's window. A family listed here reports
+ * that size as its window, so Pi compacts below it: its footer shows how close the
+ * chat is to the price step, and automatic compaction starts the usual reserve
+ * (16k by default) before it. Haiku 5.5 bills five times as much above 100k input
+ * tokens, though Cursor lets its context grow to 300k.
+ */
+const PRICE_STEP_WINDOWS: Record<string, number> = {
+  "claude-haiku-5-5": 100_000,
+};
+
 /** Old Pi / CLI ids → current family id. */
 const COMPAT_CANONICAL: Record<string, string> = {
   "claude-sonnet-4-5": "claude-4.5-sonnet",
@@ -456,7 +468,10 @@ export class ModelCatalog {
       reasoning: hasThinking || effortCount > 1 || attrs.reasoning,
       input: ["text", "image"],
       cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-      contextWindow: attrs.contextWindow,
+      contextWindow: Math.min(
+        attrs.contextWindow,
+        PRICE_STEP_WINDOWS[lane.family] ?? Number.POSITIVE_INFINITY,
+      ),
       maxTokens: attrs.maxTokens,
       ...(thinkingLevelMap ? { thinkingLevelMap } : {}),
     };

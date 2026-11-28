@@ -17,7 +17,7 @@ import type {
 import extension from "../index.js";
 
 const cli = `#!/usr/bin/env node
-import { appendFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 if (process.argv.includes("models")) {
   console.log(process.env.TEST_MODELS ?? "auto - Auto");
 } else {
@@ -28,9 +28,11 @@ if (process.argv.includes("models")) {
     writeFileSync(process.env.ARGS_FILE, JSON.stringify(args));
     appendFileSync(process.env.CALLS_FILE, JSON.stringify({ args, prompt }) + "\\n");
     writeFileSync(process.env.PROMPT_FILE, prompt);
+    const callNumber = readFileSync(process.env.CALLS_FILE, "utf8").trim().split("\\n").length;
+    const chatId = process.env.TEST_CHAT_PER_CALL ? "chat-" + callNumber : "chat-1";
     const resumeFailed = process.env.TEST_RESUME_FAIL && process.argv.includes("--resume");
     if (process.env.TEST_MALFORMED) console.log("not-json");
-    else if (!process.env.TEST_EMPTY && !resumeFailed) console.log(JSON.stringify({ type: "assistant", session_id: "chat-1", timestamp_ms: 1, message: { role: "assistant", content: [{ type: "text", text: "partial" }] } }));
+    else if (!process.env.TEST_EMPTY && !resumeFailed) console.log(JSON.stringify({ type: "assistant", session_id: chatId, timestamp_ms: 1, message: { role: "assistant", content: [{ type: "text", text: "partial" }] } }));
     if (process.env.TEST_HANG) setInterval(() => {}, 1_000);
     else process.exitCode = process.env.TEST_SUCCESS && !resumeFailed ? 0 : 1;
   });
@@ -57,6 +59,32 @@ const LUNA_MODELS = [
   "gpt-5.6-luna-max - GPT-5.6 Luna Max",
 ].join("\n");
 
+// Pi sends tools with every normal turn. A request without any is a one-off, such as
+// a compaction summary, which the provider keeps out of the conversation's chat.
+const tools = [
+  { name: "cursor_bash", description: "Run a shell command", parameters: {} },
+];
+
+// Pi 0.86 does not pass context.tools. It declares the tools on the transcript's
+// system message, and a summary has a system message of its own without them. Both
+// shapes are as captured from real Pi.
+const declaredTools = {
+  role: "system",
+  content: "You are a coding agent.",
+  timestamp: 1,
+  toolsAdded: [
+    { name: "cursor_bash", description: "Run a shell command", parameters: {} },
+  ],
+};
+const summaryInstructions = {
+  role: "system",
+  content: "You summarize conversations.",
+  timestamp: 1,
+};
+
+/** Tells `run` to end the chat the way Pi does when it compacts. */
+const COMPACT = Symbol("compact");
+
 let pendingRun = Promise.resolve();
 
 async function run(
@@ -65,6 +93,7 @@ async function run(
   nextContext?: unknown,
   request: RequestOptions = {},
   nextRequest: RequestOptions = request,
+  later: unknown[] = [],
 ) {
   const previousRun = pendingRun;
   let release: (() => void) | undefined;
@@ -74,7 +103,14 @@ async function run(
 
   await previousRun;
   try {
-    return await runUnsafe(flags, context, nextContext, request, nextRequest);
+    return await runUnsafe(
+      flags,
+      context,
+      nextContext,
+      request,
+      nextRequest,
+      later,
+    );
   } finally {
     release?.();
   }
@@ -86,6 +122,7 @@ async function runUnsafe(
   nextContext?: unknown,
   request: RequestOptions = {},
   nextRequest: RequestOptions = request,
+  later: unknown[] = [],
 ) {
   const dir = await mkdtemp(join(tmpdir(), "pi-cursor-provider-test-"));
   const agentPath = join(dir, "agent.mjs");
@@ -120,6 +157,7 @@ async function runUnsafe(
     if (value === undefined) delete process.env[key];
 
   let provider: ProviderConfig | undefined;
+  const handlers = new Map<string, Array<() => unknown>>();
   await extension({
     registerProvider: (_name: string, config: ProviderConfig) => {
       provider = config;
@@ -128,7 +166,9 @@ async function runUnsafe(
     registerTool: () => {},
     getActiveTools: () => [],
     setActiveTools: () => {},
-    on: () => {},
+    on: (name: string, handler: () => unknown) => {
+      handlers.set(name, [...(handlers.get(name) ?? []), handler]);
+    },
   } as unknown as ExtensionAPI);
   assert.ok(provider?.streamSimple);
   const streamSimple = provider.streamSimple;
@@ -160,6 +200,14 @@ async function runUnsafe(
   };
   let events = await collect(context, request);
   if (nextContext) events = await collect(nextContext, nextRequest);
+  for (const next of later) {
+    if (next === COMPACT) {
+      for (const handler of handlers.get("session_compact") ?? [])
+        await handler();
+    } else {
+      events = await collect(next, nextRequest);
+    }
+  }
 
   // A hung CLI may not have written these yet on a loaded machine, and those tests do not read them.
   const readIfThere = (path: string, fallback: string) =>
@@ -235,8 +283,9 @@ test("inline images are removed after the CLI finishes", async () => {
 test("successful turns resume the Cursor chat with only the latest user message", async () => {
   const { args, prompt } = await run(
     { TEST_SUCCESS: "1" },
-    { messages: [{ role: "user", content: "first" }] },
+    { tools, messages: [{ role: "user", content: "first" }] },
     {
+      tools,
       messages: [
         { role: "user", content: "first" },
         {
@@ -254,8 +303,9 @@ test("successful turns resume the Cursor chat with only the latest user message"
 test("main and supervision sessions keep separate Cursor chats", async () => {
   const { calls } = await run(
     { TEST_SUCCESS: "1" },
-    { messages: [{ role: "user", content: "main wake" }] },
+    { tools, messages: [{ role: "user", content: "main wake" }] },
     {
+      tools,
       messages: [{ role: "user", content: "supervision wake" }],
     },
     { sessionId: "main-session" },
@@ -270,8 +320,9 @@ test("main and supervision sessions keep separate Cursor chats", async () => {
 test("a failed resume retries once with the full Pi context", async () => {
   const { args, events, prompt } = await run(
     { TEST_SUCCESS: "1", TEST_RESUME_FAIL: "1" },
-    { messages: [{ role: "user", content: "first" }] },
+    { tools, messages: [{ role: "user", content: "first" }] },
     {
+      tools,
       messages: [
         { role: "user", content: "first" },
         {
@@ -286,6 +337,83 @@ test("a failed resume retries once with the full Pi context", async () => {
   assert.match(prompt, /\[User\]\nfirst/);
   assert.match(prompt, /\[User\]\nsecond/);
   assert.equal(events.at(-1)?.type, "done");
+});
+
+test("a request that offers no tools runs in a chat of its own and leaves the conversation's chat alone", async () => {
+  // Pi asks for a summary with no tools, carrying the whole conversation in one message.
+  const summary = {
+    messages: [
+      summaryInstructions,
+      {
+        role: "user",
+        content: "<conversation>a long exchange</conversation>",
+        timestamp: 2,
+      },
+    ],
+  };
+  const { calls } = await run(
+    { TEST_SUCCESS: "1", TEST_CHAT_PER_CALL: "1" },
+    {
+      messages: [
+        declaredTools,
+        { role: "user", content: "first", timestamp: 2 },
+      ],
+    },
+    summary,
+    {},
+    {},
+    [
+      {
+        messages: [
+          declaredTools,
+          { role: "user", content: "first", timestamp: 2 },
+          {
+            role: "assistant",
+            content: [{ type: "text", text: "partial" }],
+            timestamp: 3,
+          },
+          { role: "user", content: "second", timestamp: 4 },
+        ],
+      },
+    ],
+  );
+  assert.equal(calls.length, 3);
+  // The summary is not resumed into the conversation and carries all of its text.
+  assert.equal(calls[1].args.includes("--resume"), false);
+  assert.match(
+    calls[1].prompt,
+    /<conversation>a long exchange<\/conversation>/,
+  );
+  // The conversation still resumes its own chat, not the summary's.
+  assert.deepEqual(calls[2].args.slice(-2), ["--resume", "chat-1"]);
+  assert.equal(calls[2].prompt, "second");
+});
+
+test("compaction ends the Cursor chat so the compacted context is sent again in full", async () => {
+  const { calls } = await run(
+    { TEST_SUCCESS: "1", TEST_CHAT_PER_CALL: "1" },
+    { tools, messages: [{ role: "user", content: "first" }] },
+    undefined,
+    {},
+    {},
+    [
+      COMPACT,
+      {
+        tools,
+        messages: [
+          {
+            role: "user",
+            content: "Summary of the conversation so far: the build is green.",
+          },
+          { role: "user", content: "second" },
+        ],
+      },
+    ],
+  );
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].args.includes("--resume"), false);
+  assert.match(calls[1].prompt, /the build is green/);
+  assert.match(calls[1].prompt, /second/);
 });
 
 test("successful empty output is reported as an error", async () => {
@@ -366,12 +494,14 @@ const piSystemMessage = {
 
 test("a fresh chat gets Pi's project instructions and skills but not Pi's tool text, and a resumed chat does not resend them", async () => {
   const first = {
+    tools,
     messages: [
       piSystemMessage,
       { role: "user", content: "hello", timestamp: 1 },
     ],
   };
   const second = {
+    tools,
     messages: [
       piSystemMessage,
       { role: "user", content: "hello", timestamp: 1 },

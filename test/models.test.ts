@@ -145,3 +145,20 @@ test("display names drop effort, speed and thinking words", () => {
   );
   assert.equal(familyDisplayName("Composer 2.5 Fast"), "Composer 2.5");
 });
+
+test("Haiku reports the window where Cursor's price steps up and no other model is capped", () => {
+  // Above 100k input tokens a Haiku 5.5 request bills five times as much.
+  const haiku = models.filter((model) =>
+    model.id.startsWith("claude-haiku-5-5"),
+  );
+  assert.deepEqual(haiku.map((model) => model.id).sort(), [
+    "claude-haiku-5-5",
+    "claude-haiku-5-5-no-thinking",
+  ]);
+  for (const model of models) {
+    const expected = model.id.startsWith("claude-haiku-5-5")
+      ? 100_000
+      : 200_000;
+    assert.equal(model.contextWindow, expected, model.id);
+  }
+});

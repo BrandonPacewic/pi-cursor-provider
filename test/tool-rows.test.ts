@@ -20,6 +20,7 @@ import {
   MAX_OUTPUT_LINES,
   mapCall,
   mapResult,
+  offersTools,
   ToolResultStore,
   toolCallId,
   toolKey,
@@ -802,4 +803,180 @@ test("the result store hands each result over once and stays bounded", () => {
   assert.equal(store.take("b")?.text, "b");
   assert.equal(store.take("b"), undefined, "taken once");
   assert.equal(store.size, 1);
+});
+
+// ---------------------------------------------------------------------------
+// Usage: Pi reads it as one request's size, Cursor reports a run's sum
+// ---------------------------------------------------------------------------
+
+type CursorLine = Record<string, unknown> & {
+  type: string;
+  subtype?: string;
+  usage?: unknown;
+};
+
+function parseLines(text: string): CursorLine[] {
+  return text
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line) as CursorLine);
+}
+
+function toLines(events: CursorLine[]): string {
+  return `${events.map((event) => JSON.stringify(event)).join("\n")}\n`;
+}
+
+/** The real two-round run, repeated to `rounds` rounds of tool calls, with Cursor's reported usage. */
+async function runWithRounds(
+  rounds: number,
+  usage: Record<string, number>,
+): Promise<string> {
+  const events = parseLines(await fixture("cursor-usage-two-rounds.jsonl"));
+  const first = events.findIndex((event) => event.type === "tool_call");
+  const last = events.findLastIndex((event) => event.type === "tool_call");
+  const pair = [events[first], events[first + 1]];
+  const id = (pair[0]?.call_id as string) ?? "";
+  const copies = Array.from({ length: rounds }, (_, round) =>
+    pair.map((event) =>
+      JSON.parse(JSON.stringify(event).split(id).join(`${id}-${round}`)),
+    ),
+  ).flat();
+  const tail = events.slice(last + 1);
+  const result = tail.at(-1);
+  assert.ok(result && result.type === "result");
+  result.usage = usage;
+  return toLines([...events.slice(0, first), ...copies, ...tail]);
+}
+
+test("a run reports its average model call, not the sum Cursor sends", async () => {
+  // Real capture: two tool rounds and an answer are three model calls, and Cursor
+  // reported 8 input, 67,684 read and 38,540 written tokens summed over them.
+  const run = await replay(await fixture("cursor-usage-two-rounds.jsonl"));
+  assert.equal(toolCalls(run.message).length, 2);
+  assert.deepEqual(
+    {
+      input: run.message.usage.input,
+      output: run.message.usage.output,
+      cacheRead: run.message.usage.cacheRead,
+      cacheWrite: run.message.usage.cacheWrite,
+      totalTokens: run.message.usage.totalTokens,
+    },
+    {
+      input: 3,
+      output: 195,
+      cacheRead: 22_561,
+      cacheWrite: 12_847,
+      totalTokens: 35_606,
+    },
+  );
+});
+
+test("a single call is reported at its full size", async () => {
+  // Real capture: a resumed run with no tools, so one model call over the whole chat.
+  const run = await replay(
+    await fixture("cursor-usage-after-two-rounds.jsonl"),
+  );
+  assert.equal(run.message.usage.totalTokens, 4 + 4 + 47_230 + 76);
+});
+
+test("the average trails the true context by under a third, even after a run that doubled it", async () => {
+  const doubling = await replay(await fixture("cursor-usage-two-rounds.jsonl"));
+  // The run after it asked for no tools, so its single call measures the true
+  // context the doubling run left behind.
+  const truth = await replay(
+    await fixture("cursor-usage-after-two-rounds.jsonl"),
+  );
+  const lag =
+    truth.message.usage.totalTokens - doubling.message.usage.totalTokens;
+  assert.ok(lag > 0, "the average is the lower estimate");
+  assert.ok(lag < truth.message.usage.totalTokens / 3, `lag was ${lag}`);
+});
+
+test("a long run on a small chat does not look like a context overflow", async () => {
+  // Measured: five shell calls on a 24k-token chat were summed to 128,917 cache-read
+  // tokens, over Haiku's 100k window. Pi treats input + cacheRead over the window as
+  // a response that did not fit and compacts.
+  const window = 100_000;
+  const run = await replay(
+    await runWithRounds(5, {
+      inputTokens: 14,
+      outputTokens: 379,
+      cacheReadTokens: 128_917,
+      cacheWriteTokens: 15_754,
+    }),
+  );
+  assert.equal(toolCalls(run.message).length, 5);
+  assert.ok(14 + 128_917 > window);
+  assert.ok(run.message.usage.input + run.message.usage.cacheRead < window);
+  // Five rounds and the answer: six model calls.
+  assert.equal(run.message.usage.cacheRead, Math.round(128_917 / 6));
+});
+
+test("a run without usage leaves it at zero so Pi estimates from the transcript", async () => {
+  const text = await fixture("cursor-usage-two-rounds.jsonl");
+  const events = parseLines(text);
+  for (const event of events) delete event.usage;
+  const run = await replay(toLines(events));
+  assert.equal(run.message.usage.totalTokens, 0);
+  assert.equal(run.message.usage.cacheRead, 0);
+});
+
+test("malformed usage is ignored", async () => {
+  const events = parseLines(await fixture("cursor-usage-two-rounds.jsonl"));
+  for (const event of events)
+    if (event.type === "result") event.usage = { inputTokens: "a lot" };
+  const run = await replay(toLines(events));
+  assert.equal(run.message.usage.totalTokens, 0);
+});
+
+test("a request offers tools when Pi declares them on the transcript or passes them", () => {
+  const user = { role: "user", content: "go" };
+  // Pi 0.86, as captured: tools are declared on the system message.
+  assert.equal(
+    offersTools({
+      messages: [
+        {
+          role: "system",
+          content: "You are a coding agent.",
+          sections: [],
+          timestamp: 1,
+          toolsAdded: [{ name: "bash" }, { name: "cursor_bash" }],
+        },
+        user,
+      ],
+    }),
+    true,
+  );
+  // Older Pi versions pass them as context.tools.
+  assert.equal(
+    offersTools({ tools: [{ name: "bash" }], messages: [user] }),
+    true,
+  );
+});
+
+test("a summary request offers no tools", () => {
+  const user = { role: "user", content: "<conversation>...</conversation>" };
+  // Pi's summary for compaction, as captured: a system message of its own, no tools.
+  assert.equal(
+    offersTools({
+      messages: [
+        { role: "system", content: "You summarize.", timestamp: 1 },
+        user,
+      ],
+    }),
+    false,
+  );
+  assert.equal(offersTools({ messages: [user] }), false);
+  assert.equal(offersTools({ tools: [], messages: [user] }), false);
+  assert.equal(
+    offersTools({
+      messages: [{ role: "system", content: "x", toolsAdded: [] }, user],
+    }),
+    false,
+  );
+  // Only a system message can declare tools.
+  assert.equal(
+    offersTools({ messages: [{ role: "user", toolsAdded: [{ name: "a" }] }] }),
+    false,
+  );
 });
