@@ -1,0 +1,112 @@
+auto - Auto (default)
+gpt-5.3-codex-low - Codex 5.3 Low
+gpt-5.3-codex - Codex 5.3
+gpt-5.3-codex-high - Codex 5.3 High
+gpt-5.3-codex-xhigh - Codex 5.3 Extra High
+gpt-5.2 - GPT-5.2
+composer-2.5 - Composer 2.5
+claude-opus-5-thinking-high - Claude Opus 5 1M Thinking
+gpt-5.6-sol-high - GPT-5.6 Sol 1M High
+claude-sonnet-5-thinking-high - Claude Sonnet 5 1M Thinking
+claude-sonnet-5-thinking-xhigh - Claude Sonnet 5 1M Extra High Thinking
+gpt-5.6-luna-high - GPT-5.6 Luna 1M High
+composer-2.5-fast - Composer 2.5 Fast
+claude-opus-5-5-low - Claude Opus 5.5 1M Low
+claude-opus-5-5-low-fast - Claude Opus 5.5 1M Low Fast
+claude-opus-5-5-medium - Claude Opus 5.5 1M
+claude-opus-5-5-medium-fast - Claude Opus 5.5 1M Fast
+claude-opus-5-5-high - Claude Opus 5.5 1M High
+claude-opus-5-5-high-fast - Claude Opus 5.5 1M High Fast
+claude-opus-5-low - Claude Opus 5 1M Low
+claude-opus-5-medium - Claude Opus 5 1M Medium
+claude-opus-5-high - Claude Opus 5 1M
+claude-opus-5-thinking-low - Claude Opus 5 1M Low Thinking
+claude-opus-5-thinking-medium - Claude Opus 5 1M Medium Thinking
+claude-opus-4-8-low - Claude Opus 4.8 1M Low
+claude-opus-4-8-medium - Claude Opus 4.8 1M Medium
+claude-opus-4-8-high - Claude Opus 4.8 1M
+claude-opus-4-8-xhigh - Claude Opus 4.8 1M Extra High
+claude-opus-4-8-max - Claude Opus 4.8 1M Max
+claude-opus-4-8-thinking-low - Claude Opus 4.8 1M Low Thinking
+claude-opus-4-8-thinking-medium - Claude Opus 4.8 1M Medium Thinking
+claude-opus-4-8-thinking-high - Claude Opus 4.8 1M Thinking
+claude-opus-4-8-thinking-xhigh - Claude Opus 4.8 1M Extra High Thinking
+claude-opus-4-8-thinking-max - Claude Opus 4.8 1M Max Thinking
+gemini-4-neon-low - Gemini 4 Neon  Low
+gemini-4-neon-medium - Gemini 4 Neon  Medium
+gemini-4-neon-high - Gemini 4 Neon  High
+gemini-4-neon-xhigh - Gemini 4 Neon  Extra High
+gemini-4-carbon-low - Gemini 4 Carbon  Low
+gemini-4-carbon-medium - Gemini 4 Carbon  Medium
+gemini-4-carbon-high - Gemini 4 Carbon  High
+gemini-4-hydrogen-low - Gemini 4 Hydrogen  Low
+gemini-4-hydrogen-medium - Gemini 4 Hydrogen  Medium
+gemini-4-hydrogen-high - Gemini 4 Hydrogen  High
+gemini-4-hydrogen-xhigh - Gemini 4 Hydrogen  Extra High
+gpt-5.6-sol-none - GPT-5.6 Sol 1M None
+gpt-5.6-sol-low - GPT-5.6 Sol 1M Low
+gpt-5.6-sol-medium - GPT-5.6 Sol 1M
+gpt-5.5-none - GPT-5.5 1M None
+gpt-5.5-low - GPT-5.5 1M Low
+gpt-5.5-medium - GPT-5.5 1M
+gpt-5.5-high - GPT-5.5 1M High
+gpt-5.5-extra-high - GPT-5.5 1M Extra High
+gemini-3.8-flash-low - Gemini 3.8 Flash Low
+gemini-3.8-flash-medium - Gemini 3.8 Flash Medium
+gemini-3.8-flash-high - Gemini 3.8 Flash High
+gpt-5.6-terra-none - GPT-5.6 Terra 1M None
+gpt-5.6-terra-low - GPT-5.6 Terra 1M Low
+gpt-5.6-terra-medium - GPT-5.6 Terra 1M
+gpt-5.6-terra-high - GPT-5.6 Terra 1M High
+claude-sonnet-5-5-low - Claude Sonnet 5.5  Low
+claude-sonnet-5-5-medium - Claude Sonnet 5.5  Medium
+claude-sonnet-5-5-high - Claude Sonnet 5.5  High
+claude-sonnet-5-5-xhigh - Claude Sonnet 5.5  Extra High
+claude-sonnet-5-5-max - Claude Sonnet 5.5  Max
+claude-sonnet-5-low - Claude Sonnet 5 1M Low
+claude-sonnet-5-medium - Claude Sonnet 5 1M Medium
+claude-sonnet-5-high - Claude Sonnet 5 1M
+claude-sonnet-5-xhigh - Claude Sonnet 5 1M Extra High
+claude-sonnet-5-max - Claude Sonnet 5 1M Max
+claude-sonnet-5-thinking-low - Claude Sonnet 5 1M Low Thinking
+claude-sonnet-5-thinking-medium - Claude Sonnet 5 1M Medium Thinking
+claude-sonnet-5-thinking-max - Claude Sonnet 5 1M Max Thinking
+claude-4.6-sonnet-medium - Claude Sonnet 4.6 1M
+claude-4.6-sonnet-medium-thinking - Claude Sonnet 4.6 1M Thinking
+gpt-5.4-low - GPT-5.4 1M Low
+gpt-5.4-medium - GPT-5.4 1M
+gpt-5.4-high - GPT-5.4 1M High
+gpt-5.4-xhigh - GPT-5.4 1M Extra High
+gpt-5.2-low - GPT-5.2 Low
+gpt-5.2-high - GPT-5.2 High
+gpt-5.2-xhigh - GPT-5.2 Extra High
+gpt-5.6-luna-none - GPT-5.6 Luna 1M None
+gpt-5.6-luna-low - GPT-5.6 Luna 1M Low
+gpt-5.6-luna-medium - GPT-5.6 Luna 1M
+gpt-5.6-luna-xhigh - GPT-5.6 Luna 1M Extra High
+gpt-5.6-luna-max - GPT-5.6 Luna 1M Max
+gpt-5.4-mini-none - GPT-5.4 Mini None
+gpt-5.4-mini-low - GPT-5.4 Mini Low
+gpt-5.4-mini-medium - GPT-5.4 Mini
+gpt-5.4-mini-high - GPT-5.4 Mini High
+gpt-5.4-mini-xhigh - GPT-5.4 Mini Extra High
+gpt-5.4-nano-none - GPT-5.4 Nano None
+gpt-5.4-nano-low - GPT-5.4 Nano Low
+gpt-5.4-nano-medium - GPT-5.4 Nano
+gpt-5.4-nano-high - GPT-5.4 Nano High
+gpt-5.4-nano-xhigh - GPT-5.4 Nano Extra High
+claude-haiku-5-5-low - Claude Haiku 5.5  Low No Thinking
+claude-haiku-5-5-medium - Claude Haiku 5.5  Medium No Thinking
+claude-haiku-5-5-high - Claude Haiku 5.5  High No Thinking
+claude-haiku-5-5-xhigh - Claude Haiku 5.5  Extra High No Thinking
+claude-haiku-5-5-max - Claude Haiku 5.5  Max No Thinking
+claude-haiku-5-5-thinking-low - Claude Haiku 5.5  Low
+claude-haiku-5-5-thinking-medium - Claude Haiku 5.5  Medium
+claude-haiku-5-5-thinking-high - Claude Haiku 5.5  High
+claude-haiku-5-5-thinking-xhigh - Claude Haiku 5.5  Extra High
+claude-haiku-5-5-thinking-max - Claude Haiku 5.5  Max
+gpt-5.1-low - GPT-5.1 Low
+gpt-5.1 - GPT-5.1
+gpt-5.1-high - GPT-5.1 High
+gemini-3.5-flash - Gemini 3.5 Flash
+gpt-5-mini - GPT-5 Mini
