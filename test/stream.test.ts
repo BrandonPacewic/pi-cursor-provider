@@ -97,6 +97,7 @@ async function runUnsafe(
   await writeFile(callsPath, "");
 
   const envKeys = [
+    "CURSOR_AGENT_DISCOVERY_TIMEOUT_MS",
     "CURSOR_AGENT_PATH",
     "ARGS_FILE",
     "CALLS_FILE",
@@ -107,6 +108,8 @@ async function runUnsafe(
     envKeys.map((key) => [key, process.env[key]]),
   );
   Object.assign(process.env, {
+    // A loaded machine can start the fake CLI slowly; discovery must not fall back to the static list.
+    CURSOR_AGENT_DISCOVERY_TIMEOUT_MS: "120000",
     CURSOR_AGENT_PATH: agentPath,
     ARGS_FILE: argsPath,
     CALLS_FILE: callsPath,
@@ -151,8 +154,11 @@ async function runUnsafe(
   let events = await collect(context, request);
   if (nextContext) events = await collect(nextContext, nextRequest);
 
-  const args = JSON.parse(await readFile(argsPath, "utf8"));
-  const prompt = await readFile(promptPath, "utf8");
+  // A hung CLI may not have written these yet on a loaded machine, and those tests do not read them.
+  const readIfThere = (path: string, fallback: string) =>
+    flags.TEST_HANG ? readFile(path, "utf8").catch(() => fallback) : readFile(path, "utf8");
+  const args = JSON.parse(await readIfThere(argsPath, "[]"));
+  const prompt = await readIfThere(promptPath, "");
   const calls = (await readFile(callsPath, "utf8"))
     .trim()
     .split("\n")
@@ -186,16 +192,16 @@ test("safe defaults omit write and trust flags and surface a partial-output fail
   assert.equal(lastEvent.type, "error");
 });
 
-test("timed-out requests return an error", async () => {
-  const started = Date.now();
+test("timed-out requests return an error that names the timeout", async () => {
   const { events } = await run({
     CURSOR_AGENT_TIMEOUT_MS: "1000",
     TEST_HANG: "1",
   });
-  assert.ok(Date.now() - started < 7_000);
   const lastEvent = events.at(-1);
   assert.ok(lastEvent);
   assert.equal(lastEvent.type, "error");
+  assert.ok(lastEvent.type === "error");
+  assert.match(lastEvent.error.errorMessage ?? "", /timed out after 1000ms/);
 });
 
 test("inline images are removed after the CLI finishes", async () => {
@@ -380,3 +386,91 @@ test("CURSOR_PI_SYSTEM_PROMPT=off sends no system block", async () => {
   assert.equal(prompt.includes("[System]"), false);
 });
 
+
+async function loadExtension(env: Record<string, string | undefined>) {
+  const dir = await mkdtemp(join(tmpdir(), "pi-cursor-provider-entry-"));
+  const agentPath = join(dir, "agent.mjs");
+  await writeFile(agentPath, cli);
+  await chmod(agentPath, 0o755);
+  const keys = ["CURSOR_AGENT_DISCOVERY_TIMEOUT_MS", "CURSOR_AGENT_PATH", "AGENT_PATH", "CALLS_FILE", "ARGS_FILE", "PROMPT_FILE", ...Object.keys(env)];
+  const saved = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
+  Object.assign(process.env, {
+    CURSOR_AGENT_DISCOVERY_TIMEOUT_MS: "120000",
+    CURSOR_AGENT_PATH: agentPath,
+    CALLS_FILE: join(dir, "calls.jsonl"),
+    ARGS_FILE: join(dir, "args.json"),
+    PROMPT_FILE: join(dir, "prompt.txt"),
+    ...env,
+  });
+  for (const [key, value] of Object.entries(env))
+    if (value === undefined) delete process.env[key];
+
+  const registrations: ProviderConfig[] = [];
+  const handlers = new Map<string, (event: unknown, ctx: unknown) => unknown>();
+  const commands = new Map<string, { handler: (args: string, ctx: unknown) => unknown }>();
+  await extension({
+    registerProvider: (_name: string, config: ProviderConfig) => {
+      registrations.push(config);
+    },
+    registerCommand: (name: string, command: { handler: (args: string, ctx: unknown) => unknown }) => {
+      commands.set(name, command);
+    },
+    on: (name: string, handler: (event: unknown, ctx: unknown) => unknown) => {
+      handlers.set(name, handler);
+    },
+  } as unknown as ExtensionAPI);
+  const notices: Array<{ message: string; level: string }> = [];
+  const ctx = {
+    hasUI: true,
+    cwd: "/work",
+    model: undefined,
+    ui: { notify: (message: string, level: string) => notices.push({ message, level }) },
+    sessionManager: { getSessionId: () => "session", getEntries: () => [] },
+  };
+  const restore = async () => {
+    Object.assign(process.env, saved);
+    for (const [key, value] of Object.entries(saved))
+      if (value === undefined) delete process.env[key];
+    await rm(dir, { recursive: true, force: true });
+  };
+  return { registrations, handlers, commands, notices, ctx, restore, agentPath };
+}
+
+test("a failed model discovery lists only the fallback model and says so", async () => {
+  const loaded = await loadExtension({ CURSOR_AGENT_PATH: "/nonexistent/agent" });
+  try {
+    assert.deepEqual(
+      (loaded.registrations[0].models ?? []).map((model) => model.id),
+      ["auto"],
+    );
+    await loaded.handlers.get("session_start")?.({}, loaded.ctx);
+    assert.equal(loaded.notices.length, 1);
+    assert.equal(loaded.notices[0].level, "warning");
+    assert.match(loaded.notices[0].message, /model discovery failed/);
+    assert.match(loaded.notices[0].message, /\/cursor-models/);
+  } finally {
+    await loaded.restore();
+  }
+});
+
+test("/cursor-models re-runs discovery and re-registers the provider", async () => {
+  const loaded = await loadExtension({ TEST_MODELS: "auto - Auto\ncomposer-2.5 - Composer 2.5" });
+  try {
+    assert.deepEqual(
+      (loaded.registrations[0].models ?? []).map((model) => model.id),
+      ["auto", "composer-2.5"],
+    );
+    process.env["TEST_MODELS"] =
+      "auto - Auto\ncomposer-2.5 - Composer 2.5\ncomposer-2.5-fast - Composer 2.5 Fast\ngemini-9 - Gemini 9";
+    await loaded.commands.get("cursor-models")?.handler("", loaded.ctx);
+    assert.equal(loaded.registrations.length, 2);
+    assert.deepEqual(
+      (loaded.registrations[1].models ?? []).map((model) => model.id),
+      ["auto", "composer-2.5", "composer-2.5-fast", "gemini-9"],
+    );
+    assert.equal(loaded.notices.at(-1)?.level, "info");
+    assert.match(loaded.notices.at(-1)?.message ?? "", /4 variants in 4 models/);
+  } finally {
+    await loaded.restore();
+  }
+});

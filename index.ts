@@ -17,6 +17,8 @@
  *   CURSOR_AGENT_FORCE  Set to "1" to allow --force (writes in print mode)
  *   CURSOR_AGENT_TRUST       Set to "1" to allow --trust and --approve-mcps
  *   CURSOR_AGENT_TIMEOUT_MS  Request timeout in ms (default: 600000)
+ *   CURSOR_AGENT_DISCOVERY_TIMEOUT_MS  `agent models` timeout in ms (default: 15000)
+ *   CURSOR_PI_SYSTEM_PROMPT  Pi system prompt sent to Cursor: filtered (default), full or off
  */
 
 import { type ChildProcess, spawn } from "node:child_process";
@@ -40,290 +42,29 @@ import type {
   ExtensionAPI,
   ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
+import {
+  type CursorModelDef,
+  ModelCatalog,
+  parseAgentModelsOutput,
+  STATIC_MODELS,
+} from "./models.ts";
 import { cursorSystemPrompt } from "./system-prompt.ts";
 
 // ---------------------------------------------------------------------------
-// Model definitions
+// Models live in ./models.ts
 // ---------------------------------------------------------------------------
-
-interface CursorModelDef {
-  id: string;
-  name: string;
-  reasoning: boolean;
-  contextWindow: number;
-  maxTokens: number;
-}
-
-interface ParsedCursorModelId {
-  family: string;
-  effort?: string;
-  thinking: boolean;
-  fast: boolean;
-}
-
-type ReasoningLevel = "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
-
-const EFFORT_SUFFIXES = [
-  "extra-high",
-  "xhigh",
-  "minimal",
-  "medium",
-  "none",
-  "low",
-  "high",
-  "max",
-] as const;
 
 /** Literal apiKey so Pi 0.77+ shows models without CURSOR_API_KEY. Never sent on the wire. */
 const CURSOR_CLI_PLACEHOLDER_API_KEY = "cursor-cli";
 
-/**
- * Static fallback list. Used when `agent models` fails or times out, and as
- * an attribute lookup table for models discovered dynamically.
- *
- * One default variant per family. Source: `agent models` (Cursor Agent CLI
- * v2026.08.11-e8db854).
- */
-const STATIC_MODELS: CursorModelDef[] = [
-  {
-    id: "auto",
-    name: "Auto",
-    reasoning: false,
-    contextWindow: 200000,
-    maxTokens: 32768,
-  },
-];
-
-/** Old Pi / CLI ids → current family id. */
-const COMPAT_CANONICAL: Record<string, string> = {
-  "claude-sonnet-4-5": "claude-4.5-sonnet",
-  "claude-sonnet-4-6": "claude-4.6-sonnet",
-  "claude-opus-4-5": "claude-4.5-opus",
-  "claude-opus-4-6": "claude-4.6-opus",
-  "sonnet-4.5": "claude-4.5-sonnet",
-  "sonnet-4.6": "claude-4.6-sonnet",
-  "opus-4.5": "claude-4.5-opus",
-  "opus-4.6": "claude-4.6-opus",
-  "gemini-3-pro-preview": "gemini-3.1-pro",
-  "gemini-3-flash-preview": "gemini-3-flash",
-  "grok-code-fast-1": "cursor-grok-4.6",
-  grok: "cursor-grok-4.6",
-  "composer-1": "composer-2.5",
-  "composer-1.5": "composer-2.5",
-  "gpt-5.2-codex": "gpt-5.3-codex",
-  "gpt-5.2-codex-fast": "gpt-5.3-codex",
-  "gpt-5.1-codex-max": "gpt-5.3-codex",
-};
-
-const STATIC_MODELS_MAP = new Map<string, CursorModelDef>();
-for (const m of STATIC_MODELS) {
-  STATIC_MODELS_MAP.set(m.id, m);
-  STATIC_MODELS_MAP.set(parseCursorModelId(m.id).family, m);
-}
-
-/** Discovered CLI variants grouped by family. Filled by indexModelDefs(). */
-const familyVariants = new Map<string, CursorModelDef[]>();
-
-function stripModelParams(id: string): string {
-  const bracket = id.indexOf("[");
-  return bracket >= 0 ? id.slice(0, bracket) : id;
-}
-
-function parseCursorModelId(id: string): ParsedCursorModelId {
-  let rest = stripModelParams(id);
-  let fast = false;
-  let thinking = false;
-  let effort: string | undefined;
-
-  if (rest.endsWith("-fast")) {
-    fast = true;
-    rest = rest.slice(0, -5);
-  }
-  if (rest.endsWith("-thinking")) {
-    thinking = true;
-    rest = rest.slice(0, -9);
-  }
-  for (const suffix of EFFORT_SUFFIXES) {
-    const token = `-${suffix}`;
-    if (rest.endsWith(token)) {
-      effort = suffix;
-      rest = rest.slice(0, -token.length);
-      break;
-    }
-  }
-  if (rest.endsWith("-thinking")) {
-    thinking = true;
-    rest = rest.slice(0, -9);
-  }
-
-  return { family: rest, effort, thinking, fast };
-}
-
-function resolveFamily(modelId: string): string {
-  const raw = stripModelParams(modelId);
-  if (COMPAT_CANONICAL[raw]) return COMPAT_CANONICAL[raw];
-  const family = parseCursorModelId(raw).family;
-  return COMPAT_CANONICAL[family] ?? family;
-}
-
-function reasoningToEffort(level?: string): string | undefined {
-  switch (level as ReasoningLevel | undefined) {
-    case "minimal":
-      return "low";
-    case "low":
-      return "low";
-    case "medium":
-      return "medium";
-    case "high":
-      return "high";
-    case "xhigh":
-      return "xhigh";
-    case "max":
-      return "max";
-    default:
-      return undefined;
-  }
-}
-
-function pickVariant(
-  family: string,
-  reasoning?: string,
-  preferProviderDefault = false,
-): string {
-  const defs = familyVariants.get(family) ?? [];
-  const wantThinking = Boolean(reasoning);
-  const wantEffort = reasoningToEffort(reasoning);
-  const familyHasThinking = defs.some((d) => parseCursorModelId(d.id).thinking);
-
-  if (defs.length === 0) {
-    if (wantEffort) return `${family}[effort=${wantEffort}]`;
-    return family;
-  }
-
-  // Pi represents its "off" setting by omitting options.reasoning. When the
-  // Cursor catalog offers a no-reasoning variant, prefer it for actual turns.
-  // Registration still uses the provider default for the family label.
-  if (!reasoning && !preferProviderDefault) {
-    const noneVariant = defs.find((def) => {
-      const parsed = parseCursorModelId(def.id);
-      return !parsed.fast && parsed.effort === "none";
-    });
-    if (noneVariant) return noneVariant.id;
-  }
-
-  let bestId = defs[0].id;
-  let bestScore = Number.NEGATIVE_INFINITY;
-
-  for (const def of defs) {
-    const parsed = parseCursorModelId(def.id);
-    let score = 0;
-    if (parsed.fast) score -= 100;
-    if (familyHasThinking && wantThinking) {
-      score += parsed.thinking ? 50 : -50;
-    } else if (parsed.thinking) {
-      score -= 50;
-    }
-    if (wantEffort) {
-      if (parsed.effort === wantEffort) score += 40;
-      else if (
-        wantEffort === "xhigh" &&
-        (parsed.effort === "extra-high" || parsed.effort === "max")
-      )
-        score += 30;
-      else if (
-        wantEffort === "low" &&
-        (parsed.effort === "none" || parsed.effort === "minimal")
-      )
-        score += 20;
-      else if (parsed.effort == null && wantEffort === "medium") score += 25;
-    } else if (def.id === family || parsed.effort == null) {
-      score += 40;
-    } else if (parsed.effort === "medium") {
-      score += 30;
-    } else if (parsed.effort === "high") {
-      score += 20;
-    } else if (parsed.effort === "max") {
-      score += 10;
-    }
-    if (score > bestScore) {
-      bestScore = score;
-      bestId = def.id;
-    }
-  }
-
-  return bestId;
-}
-
-function toCursorId(canonicalId: string, reasoning?: string): string {
-  return pickVariant(resolveFamily(canonicalId), reasoning);
-}
-
-function inferReasoning(id: string): boolean {
-  return /(-thinking|-high|-xhigh|-extra-high|-max-high|-max)$/.test(id);
-}
-
-function inferAttrs(
-  id: string,
-  _name: string,
-): Pick<CursorModelDef, "reasoning" | "contextWindow" | "maxTokens"> {
-  const family = parseCursorModelId(id).family;
-  const known = STATIC_MODELS_MAP.get(id) ?? STATIC_MODELS_MAP.get(family);
-  if (known) {
-    return {
-      reasoning: known.reasoning,
-      contextWindow: known.contextWindow,
-      maxTokens: known.maxTokens,
-    };
-  }
-  // The CLI does not expose limits; keep unknown models conservative.
-  return {
-    reasoning: inferReasoning(id),
-    contextWindow: 200_000,
-    maxTokens: 32_768,
-  };
-}
-
-function familyDisplayName(name: string): string {
-  return name
-    .replace(/\s+\(NO ZDR\)$/i, "")
-    .replace(/\s+(None|Minimal|Low|Medium|High|Extra High|Max)(\s+Fast)?$/i, "")
-    .replace(/\s+Fast$/i, "")
-    .trim();
-}
-
-function indexModelDefs(defs: CursorModelDef[]): void {
-  familyVariants.clear();
-  for (const def of defs) {
-    const family = resolveFamily(def.id);
-    const list = familyVariants.get(family) ?? [];
-    list.push(def);
-    familyVariants.set(family, list);
-  }
-}
-
-function thinkingLevelMapFor(
-  variants: CursorModelDef[],
-): { xhigh?: string; max?: string } | undefined {
-  const efforts = new Set(
-    variants.map((variant) => parseCursorModelId(variant.id).effort),
-  );
-  const thinkingLevelMap: { xhigh?: string; max?: string } = {};
-
-  if (efforts.has("xhigh") || efforts.has("extra-high")) {
-    thinkingLevelMap.xhigh = "xhigh";
-  }
-  if (efforts.has("max")) thinkingLevelMap.max = "max";
-
-  return Object.keys(thinkingLevelMap).length > 0
-    ? thinkingLevelMap
-    : undefined;
-}
+/** The model catalog of the running extension; replaced when the extension loads. */
+let catalog = new ModelCatalog(STATIC_MODELS);
 
 // ---------------------------------------------------------------------------
 // Dynamic model discovery via `agent models`
 // ---------------------------------------------------------------------------
 
-const DISCOVERY_TIMEOUT_MS = 15_000;
+const DEFAULT_DISCOVERY_TIMEOUT_MS = 15_000;
 const DEFAULT_REQUEST_TIMEOUT_MS = 600_000;
 const DEFAULT_MAX_PROMPT_CHARS = 4_000_000;
 const MAX_STDERR_CHARS = 100_000;
@@ -331,6 +72,13 @@ const MAX_STDERR_CHARS = 100_000;
 function positiveEnv(name: string, fallback: number): number {
   const value = Number(process.env[name]);
   return Number.isFinite(value) && value >= 1_000 ? value : fallback;
+}
+
+function discoveryTimeoutMs(): number {
+  return positiveEnv(
+    "CURSOR_AGENT_DISCOVERY_TIMEOUT_MS",
+    DEFAULT_DISCOVERY_TIMEOUT_MS,
+  );
 }
 
 function requestTimeoutMs(): number {
@@ -348,36 +96,6 @@ function terminate(child: ChildProcess): void {
   child.once("close", () => clearTimeout(kill));
 }
 
-function parseAgentModelsOutput(output: string): CursorModelDef[] {
-  const results: CursorModelDef[] = [];
-  const lineRe =
-    /^([a-zA-Z0-9][a-zA-Z0-9._-]*)\s+-\s+(.+?)(?:\s+\((?:current|default|current,\s*default)\))?$/;
-
-  for (const line of output.split("\n")) {
-    const trimmed = line.trim();
-    if (
-      !trimmed ||
-      trimmed.startsWith("Available") ||
-      trimmed.startsWith("Tip:")
-    )
-      continue;
-    const match = lineRe.exec(trimmed);
-    if (!match) continue;
-
-    const id = match[1].trim();
-    const rawName = match[2].trim();
-    const attrs = inferAttrs(id, rawName);
-    results.push({
-      id,
-      name: rawName,
-      reasoning: attrs.reasoning,
-      contextWindow: attrs.contextWindow,
-      maxTokens: attrs.maxTokens,
-    });
-  }
-  return results;
-}
-
 function runAgentModels(agentPath: string): Promise<CursorModelDef[]> {
   return new Promise((resolve, reject) => {
     const args = ["models"];
@@ -392,9 +110,9 @@ function runAgentModels(agentPath: string): Promise<CursorModelDef[]> {
     const timeout = setTimeout(() => {
       terminate(child);
       reject(
-        new Error(`agent models timed out after ${DISCOVERY_TIMEOUT_MS}ms`),
+        new Error(`agent models timed out after ${discoveryTimeoutMs()}ms`),
       );
-    }, DISCOVERY_TIMEOUT_MS);
+    }, discoveryTimeoutMs());
 
     child.stdout?.on("data", (chunk: Buffer) => {
       stdout += chunk.toString();
@@ -796,7 +514,7 @@ function streamCursorCli(
         ? await serializeLatestUserMessage(context, promptTempFiles)
         : await serializeContext(context, promptTempFiles);
       const reasoningLevel = (options as { reasoning?: string })?.reasoning;
-      const cliModelId = toCursorId(model.id, reasoningLevel);
+      const cliModelId = catalog.toCursorId(model.id, reasoningLevel);
 
       const args = [
         "--print",
@@ -1135,53 +853,6 @@ function runAgentStatus(agentPath: string): Promise<string> {
 // Extension entry point
 // ---------------------------------------------------------------------------
 
-function toProviderModels(defs: CursorModelDef[]) {
-  indexModelDefs(defs);
-  const seen = new Set<string>();
-  const models: Array<{
-    id: string;
-    name: string;
-    reasoning: boolean;
-    input: ("text" | "image")[];
-    cost: {
-      input: number;
-      output: number;
-      cacheRead: number;
-      cacheWrite: number;
-    };
-    contextWindow: number;
-    maxTokens: number;
-    thinkingLevelMap?: { xhigh?: string; max?: string };
-  }> = [];
-
-  for (const [family, variants] of familyVariants) {
-    if (seen.has(family)) continue;
-    seen.add(family);
-
-    const defaultId = pickVariant(family, undefined, true);
-    const defaultDef = variants.find((v) => v.id === defaultId) ?? variants[0];
-    const hasThinking = variants.some((v) => parseCursorModelId(v.id).thinking);
-    const effortCount = new Set(
-      variants.map((v) => parseCursorModelId(v.id).effort).filter(Boolean),
-    ).size;
-    const attrs = inferAttrs(defaultDef.id, defaultDef.name);
-    const thinkingLevelMap = thinkingLevelMapFor(variants);
-
-    models.push({
-      id: family,
-      name: `${familyDisplayName(defaultDef.name)} (Cursor)`,
-      reasoning: hasThinking || effortCount > 1 || attrs.reasoning,
-      input: ["text", "image"],
-      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-      contextWindow: attrs.contextWindow,
-      maxTokens: attrs.maxTokens,
-      ...(thinkingLevelMap ? { thinkingLevelMap } : {}),
-    });
-  }
-
-  return models;
-}
-
 export default async function (pi: ExtensionAPI) {
   const agentPath =
     process.env["CURSOR_AGENT_PATH"] ?? process.env["AGENT_PATH"] ?? "agent";
@@ -1244,37 +915,73 @@ export default async function (pi: ExtensionAPI) {
     ctx.ui.notify(`Cursor permissions updated for this Pi process.`, "info");
   };
 
-  let modelDefs: CursorModelDef[];
-  try {
-    modelDefs = await runAgentModels(agentPath);
-  } catch {
-    modelDefs = STATIC_MODELS;
-  }
+  /** Why discovery failed, when it did; the catalog then holds only the static fallback. */
+  let discoveryError: string | undefined;
+  const discoverModels = async (): Promise<ModelCatalog> => {
+    try {
+      discoveryError = undefined;
+      return new ModelCatalog(await runAgentModels(agentPath));
+    } catch (err) {
+      discoveryError = err instanceof Error ? err.message : String(err);
+      return new ModelCatalog(STATIC_MODELS);
+    }
+  };
+  catalog = await discoverModels();
 
-  pi.registerProvider("cursor", {
-    baseUrl: "cli://cursor-agent",
-    // Auth is handled by the Cursor CLI (`agent login` or CURSOR_API_KEY).
-    // A literal non-empty value is required so Pi 0.77+ considers the
-    // provider authenticated. This value is never sent on the wire.
-    apiKey: CURSOR_CLI_PLACEHOLDER_API_KEY,
-    oauth: {
-      name: "Cursor CLI",
-      async login() {
-        throw new Error(
-          "Authenticate with Cursor using `agent login` or /cursor-login",
-        );
+  const registerCursorProvider = () =>
+    pi.registerProvider("cursor", {
+      baseUrl: "cli://cursor-agent",
+      // Auth is handled by the Cursor CLI (`agent login` or CURSOR_API_KEY).
+      // A literal non-empty value is required so Pi 0.77+ considers the
+      // provider authenticated. This value is never sent on the wire.
+      apiKey: CURSOR_CLI_PLACEHOLDER_API_KEY,
+      oauth: {
+        name: "Cursor CLI",
+        async login() {
+          throw new Error(
+            "Authenticate with Cursor using `agent login` or /cursor-login",
+          );
+        },
+        async refreshToken(credentials) {
+          return { ...credentials, expires: Number.MAX_SAFE_INTEGER };
+        },
+        getApiKey() {
+          return CURSOR_CLI_PLACEHOLDER_API_KEY;
+        },
       },
-      async refreshToken(credentials) {
-        return { ...credentials, expires: Number.MAX_SAFE_INTEGER };
-      },
-      getApiKey() {
-        return CURSOR_CLI_PLACEHOLDER_API_KEY;
-      },
+      api: "cursor-cli" as Api,
+      models: catalog.providerModels(),
+      streamSimple: (model, context, options) =>
+        streamCursorCli(model, context, options, sessionForRequest(options)),
+    });
+
+  registerCursorProvider();
+
+  /** What is wrong with the model list, for a notice; undefined when it is fine. */
+  const modelListProblem = (): string | undefined => {
+    if (discoveryError) {
+      return `Cursor model discovery failed (${discoveryError}); only the fallback model is listed. Run /cursor-models to try again.`;
+    }
+    const lost = catalog.unreachable();
+    if (lost.length > 0) {
+      const sample = lost.slice(0, 3).map((def) => def.id).join(", ");
+      return `${lost.length} Cursor model variants cannot be selected from Pi (${sample}${lost.length > 3 ? ", ..." : ""}).`;
+    }
+    return undefined;
+  };
+
+  pi.registerCommand("cursor-models", {
+    description: "Refresh the Cursor model list (runs `agent models`)",
+    handler: async (_args, ctx) => {
+      catalog = await discoverModels();
+      registerCursorProvider();
+      const problem = modelListProblem();
+      ctx.ui.notify(
+        problem ??
+          `Cursor models refreshed: ${catalog.defs.length} variants in ${catalog.lanes.length} models.`,
+        problem ? "warning" : "info",
+      );
     },
-    api: "cursor-cli" as Api,
-    models: toProviderModels(modelDefs),
-    streamSimple: (model, context, options) =>
-      streamCursorCli(model, context, options, sessionForRequest(options)),
   });
 
   pi.on("session_start", async (event, ctx) => {
@@ -1310,6 +1017,8 @@ export default async function (pi: ExtensionAPI) {
       !permissionsPrompted
     )
       await promptPermissions(ctx);
+    const problem = modelListProblem();
+    if (problem && ctx.hasUI) ctx.ui.notify(problem, "warning");
   });
 
   pi.on("turn_end", () => {
