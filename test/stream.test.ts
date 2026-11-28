@@ -141,8 +141,12 @@ async function runUnsafe(
     const streamOptions =
       callRequest.reasoning || callRequest.sessionId
         ? ({
-            ...(callRequest.reasoning ? { reasoning: callRequest.reasoning } : {}),
-            ...(callRequest.sessionId ? { sessionId: callRequest.sessionId } : {}),
+            ...(callRequest.reasoning
+              ? { reasoning: callRequest.reasoning }
+              : {}),
+            ...(callRequest.sessionId
+              ? { sessionId: callRequest.sessionId }
+              : {}),
           } as unknown as Parameters<typeof streamSimple>[2])
         : undefined;
     const events = [];
@@ -159,7 +163,9 @@ async function runUnsafe(
 
   // A hung CLI may not have written these yet on a loaded machine, and those tests do not read them.
   const readIfThere = (path: string, fallback: string) =>
-    flags.TEST_HANG ? readFile(path, "utf8").catch(() => fallback) : readFile(path, "utf8");
+    flags.TEST_HANG
+      ? readFile(path, "utf8").catch(() => fallback)
+      : readFile(path, "utf8");
   const args = JSON.parse(await readIfThere(argsPath, "[]"));
   const prompt = await readIfThere(promptPath, "");
   const calls = (await readFile(callsPath, "utf8"))
@@ -250,9 +256,7 @@ test("main and supervision sessions keep separate Cursor chats", async () => {
     { TEST_SUCCESS: "1" },
     { messages: [{ role: "user", content: "main wake" }] },
     {
-      messages: [
-        { role: "user", content: "supervision wake" },
-      ],
+      messages: [{ role: "user", content: "supervision wake" }],
     },
     { sessionId: "main-session" },
     { sessionId: "branch-session" },
@@ -289,7 +293,7 @@ test("successful empty output is reported as an error", async () => {
   const last = events.at(-1);
   assert.equal(last?.type, "error");
   assert.match(
-    last?.type === "error" ? last.error.errorMessage ?? "" : "",
+    last?.type === "error" ? (last.error.errorMessage ?? "") : "",
     /no assistant output/,
   );
 });
@@ -299,7 +303,7 @@ test("malformed output is reported as a protocol error", async () => {
   const last = events.at(-1);
   assert.equal(last?.type, "error");
   assert.match(
-    last?.type === "error" ? last.error.errorMessage ?? "" : "",
+    last?.type === "error" ? (last.error.errorMessage ?? "") : "",
     /malformed stream lines/,
   );
 });
@@ -354,20 +358,28 @@ const piSystemMessage = {
   sections: {
     tools: "<tools>\n- bash: Execute bash commands\n</tools>",
     rules: "<rules>\n- Use bash for file operations\n</rules>",
-    project_context: "<project_context>\nNever use the em dash\n</project_context>",
+    project_context:
+      "<project_context>\nNever use the em dash\n</project_context>",
     skills: "<skills>demo skill at /work/SKILL.md</skills>",
   },
 };
 
 test("a fresh chat gets Pi's project instructions and skills but not Pi's tool text, and a resumed chat does not resend them", async () => {
   const first = {
-    messages: [piSystemMessage, { role: "user", content: "hello", timestamp: 1 }],
+    messages: [
+      piSystemMessage,
+      { role: "user", content: "hello", timestamp: 1 },
+    ],
   };
   const second = {
     messages: [
       piSystemMessage,
       { role: "user", content: "hello", timestamp: 1 },
-      { role: "assistant", content: [{ type: "text", text: "partial" }], timestamp: 2 },
+      {
+        role: "assistant",
+        content: [{ type: "text", text: "partial" }],
+        timestamp: 2,
+      },
       { role: "user", content: "again", timestamp: 3 },
     ],
   };
@@ -384,18 +396,30 @@ test("a fresh chat gets Pi's project instructions and skills but not Pi's tool t
 test("CURSOR_PI_SYSTEM_PROMPT=off sends no system block", async () => {
   const { prompt } = await run(
     { TEST_SUCCESS: "1", CURSOR_PI_SYSTEM_PROMPT: "off" },
-    { messages: [piSystemMessage, { role: "user", content: "hello", timestamp: 1 }] },
+    {
+      messages: [
+        piSystemMessage,
+        { role: "user", content: "hello", timestamp: 1 },
+      ],
+    },
   );
   assert.equal(prompt.includes("[System]"), false);
 });
-
 
 async function loadExtension(env: Record<string, string | undefined>) {
   const dir = await mkdtemp(join(tmpdir(), "pi-cursor-provider-entry-"));
   const agentPath = join(dir, "agent.mjs");
   await writeFile(agentPath, cli);
   await chmod(agentPath, 0o755);
-  const keys = ["CURSOR_AGENT_DISCOVERY_TIMEOUT_MS", "CURSOR_AGENT_PATH", "AGENT_PATH", "CALLS_FILE", "ARGS_FILE", "PROMPT_FILE", ...Object.keys(env)];
+  const keys = [
+    "CURSOR_AGENT_DISCOVERY_TIMEOUT_MS",
+    "CURSOR_AGENT_PATH",
+    "AGENT_PATH",
+    "CALLS_FILE",
+    "ARGS_FILE",
+    "PROMPT_FILE",
+    ...Object.keys(env),
+  ];
   const saved = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
   Object.assign(process.env, {
     CURSOR_AGENT_DISCOVERY_TIMEOUT_MS: "120000",
@@ -410,12 +434,18 @@ async function loadExtension(env: Record<string, string | undefined>) {
 
   const registrations: ProviderConfig[] = [];
   const handlers = new Map<string, (event: unknown, ctx: unknown) => unknown>();
-  const commands = new Map<string, { handler: (args: string, ctx: unknown) => unknown }>();
+  const commands = new Map<
+    string,
+    { handler: (args: string, ctx: unknown) => unknown }
+  >();
   await extension({
     registerProvider: (_name: string, config: ProviderConfig) => {
       registrations.push(config);
     },
-    registerCommand: (name: string, command: { handler: (args: string, ctx: unknown) => unknown }) => {
+    registerCommand: (
+      name: string,
+      command: { handler: (args: string, ctx: unknown) => unknown },
+    ) => {
       commands.set(name, command);
     },
     registerTool: () => {},
@@ -430,7 +460,10 @@ async function loadExtension(env: Record<string, string | undefined>) {
     hasUI: true,
     cwd: "/work",
     model: undefined,
-    ui: { notify: (message: string, level: string) => notices.push({ message, level }) },
+    ui: {
+      notify: (message: string, level: string) =>
+        notices.push({ message, level }),
+    },
     sessionManager: { getSessionId: () => "session", getEntries: () => [] },
   };
   const restore = async () => {
@@ -439,11 +472,21 @@ async function loadExtension(env: Record<string, string | undefined>) {
       if (value === undefined) delete process.env[key];
     await rm(dir, { recursive: true, force: true });
   };
-  return { registrations, handlers, commands, notices, ctx, restore, agentPath };
+  return {
+    registrations,
+    handlers,
+    commands,
+    notices,
+    ctx,
+    restore,
+    agentPath,
+  };
 }
 
 test("a failed model discovery lists only the fallback model and says so", async () => {
-  const loaded = await loadExtension({ CURSOR_AGENT_PATH: "/nonexistent/agent" });
+  const loaded = await loadExtension({
+    CURSOR_AGENT_PATH: "/nonexistent/agent",
+  });
   try {
     assert.deepEqual(
       (loaded.registrations[0].models ?? []).map((model) => model.id),
@@ -460,7 +503,9 @@ test("a failed model discovery lists only the fallback model and says so", async
 });
 
 test("/cursor-models re-runs discovery and re-registers the provider", async () => {
-  const loaded = await loadExtension({ TEST_MODELS: "auto - Auto\ncomposer-2.5 - Composer 2.5" });
+  const loaded = await loadExtension({
+    TEST_MODELS: "auto - Auto\ncomposer-2.5 - Composer 2.5",
+  });
   try {
     assert.deepEqual(
       (loaded.registrations[0].models ?? []).map((model) => model.id),
@@ -475,7 +520,10 @@ test("/cursor-models re-runs discovery and re-registers the provider", async () 
       ["auto", "composer-2.5", "composer-2.5-fast", "gemini-9"],
     );
     assert.equal(loaded.notices.at(-1)?.level, "info");
-    assert.match(loaded.notices.at(-1)?.message ?? "", /4 variants in 4 models/);
+    assert.match(
+      loaded.notices.at(-1)?.message ?? "",
+      /4 variants in 4 models/,
+    );
   } finally {
     await loaded.restore();
   }

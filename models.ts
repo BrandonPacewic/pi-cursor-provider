@@ -54,7 +54,12 @@ export interface ProviderModel {
   name: string;
   reasoning: boolean;
   input: ("text" | "image")[];
-  cost: { input: number; output: number; cacheRead: number; cacheWrite: number };
+  cost: {
+    input: number;
+    output: number;
+    cacheRead: number;
+    cacheWrite: number;
+  };
   contextWindow: number;
   maxTokens: number;
   thinkingLevelMap?: { xhigh?: string; max?: string };

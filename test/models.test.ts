@@ -111,16 +111,37 @@ test("off still prefers the no-reasoning variant", () => {
 
 test("a variant that cannot be told apart from another is reported, not dropped silently", () => {
   const twins: CursorModelDef[] = [
-    { id: "twin-high", name: "Twin High", reasoning: true, contextWindow: 1, maxTokens: 1 },
-    { id: "twin-high[ctx=1m]", name: "Twin High 1M", reasoning: true, contextWindow: 1, maxTokens: 1 },
+    {
+      id: "twin-high",
+      name: "Twin High",
+      reasoning: true,
+      contextWindow: 1,
+      maxTokens: 1,
+    },
+    {
+      id: "twin-high[ctx=1m]",
+      name: "Twin High 1M",
+      reasoning: true,
+      contextWindow: 1,
+      maxTokens: 1,
+    },
   ];
   const found = new ModelCatalog(twins).unreachable().map((def) => def.id);
   assert.equal(found.length, 1);
 });
 
 test("display names drop effort, speed and thinking words", () => {
-  assert.equal(familyDisplayName("Claude Opus 5.5 1M Low Fast"), "Claude Opus 5.5 1M");
-  assert.equal(familyDisplayName("Claude Haiku 5.5  Low No Thinking"), "Claude Haiku 5.5");
-  assert.equal(familyDisplayName("Claude Opus 5 1M Medium Thinking"), "Claude Opus 5 1M");
+  assert.equal(
+    familyDisplayName("Claude Opus 5.5 1M Low Fast"),
+    "Claude Opus 5.5 1M",
+  );
+  assert.equal(
+    familyDisplayName("Claude Haiku 5.5  Low No Thinking"),
+    "Claude Haiku 5.5",
+  );
+  assert.equal(
+    familyDisplayName("Claude Opus 5 1M Medium Thinking"),
+    "Claude Opus 5 1M",
+  );
   assert.equal(familyDisplayName("Composer 2.5 Fast"), "Composer 2.5");
 });

@@ -244,7 +244,10 @@ test("the stream announces each tool call with start, delta and end events", asy
     assert.equal(kinds.filter((k) => k === kind).length, 3, kind);
   }
   const end = run.events.find((event) => event.type === "toolcall_end");
-  assert.equal(end?.type === "toolcall_end" && end.toolCall.name, "cursor_bash");
+  assert.equal(
+    end?.type === "toolcall_end" && end.toolCall.name,
+    "cursor_bash",
+  );
 });
 
 test("proxy tools hand back what Cursor reported and always terminate", async () => {
@@ -268,7 +271,10 @@ test("proxy tools hand back what Cursor reported and always terminate", async ()
 
   const write = await execute(run, calls[3].id);
   assert.equal(write.name, "cursor_write");
-  assert.deepEqual(calls[3].arguments, { path: "/work/created.txt", content: "hello" });
+  assert.deepEqual(calls[3].arguments, {
+    path: "/work/created.txt",
+    content: "hello",
+  });
   assert.equal(write.terminate, true);
 
   const edit = await execute(run, calls[4].id);
@@ -296,7 +302,11 @@ test("calls that run in parallel and fail are matched by call id", async () => {
 
   const second = await execute(run, failed.id);
   assert.equal(second.isError, true, "a failed command is shown as an error");
-  assert.equal(second.terminate, true, "and still must not call the model again");
+  assert.equal(
+    second.terminate,
+    true,
+    "and still must not call the model again",
+  );
   assert.match(second.content[0].text, /No such file or directory/);
   assert.match(second.content[0].text, /Command exited with code 1/);
 
@@ -307,12 +317,22 @@ test("calls that run in parallel and fail are matched by call id", async () => {
 
 test("a tool call that never finishes still gets a result", async () => {
   const lines = [
-    { type: "assistant", message: { role: "assistant", content: [{ type: "text", text: "Working." }] }, timestamp_ms: 1 },
+    {
+      type: "assistant",
+      message: {
+        role: "assistant",
+        content: [{ type: "text", text: "Working." }],
+      },
+      timestamp_ms: 1,
+    },
     {
       type: "tool_call",
       subtype: "started",
       call_id: "call-x\nfc_1_0",
-      tool_call: { shellToolCall: { args: { command: "sleep 99" } }, toolCallId: "call-x\nfc_1_0" },
+      tool_call: {
+        shellToolCall: { args: { command: "sleep 99" } },
+        toolCallId: "call-x\nfc_1_0",
+      },
     },
   ]
     .map((event) => JSON.stringify(event))
@@ -322,7 +342,10 @@ test("a tool call that never finishes still gets a result", async () => {
   assert.equal(call.name, "cursor_bash");
   const result = await execute(run, call.id);
   assert.equal(result.isError, true);
-  assert.match(result.content[0].text, /Cursor ended before this tool call finished/);
+  assert.match(
+    result.content[0].text,
+    /Cursor ended before this tool call finished/,
+  );
   assert.equal(result.terminate, true);
 });
 
@@ -399,11 +422,18 @@ test("proxy tools are active only while a Cursor model is selected", async () =>
   );
 
   await fire("model_select", { model: { provider: "anthropic" } }, {});
-  assert.deepEqual(named(run.activeTools), named(["read", "bash", "edit", "write"]));
+  assert.deepEqual(
+    named(run.activeTools),
+    named(["read", "bash", "edit", "write"]),
+  );
 
   await fire("model_select", { model: { provider: "cursor" } }, {});
   await fire("model_select", { model: { provider: "cursor" } }, {});
-  assert.equal(run.activeTools.length, 4 + CURSOR_TOOL_NAMES.length, "no duplicates");
+  assert.equal(
+    run.activeTools.length,
+    4 + CURSOR_TOOL_NAMES.length,
+    "no duplicates",
+  );
 });
 
 // ---------------------------------------------------------------------------
@@ -419,11 +449,26 @@ test("a replayed transcript keeps tool calls and cuts Cursor's own long output",
         role: "assistant",
         content: [
           { type: "text", text: "Looking." },
-          { type: "toolCall", id: "a", name: "cursor_bash", arguments: { command: "ls" } },
+          {
+            type: "toolCall",
+            id: "a",
+            name: "cursor_bash",
+            arguments: { command: "ls" },
+          },
         ],
       },
-      { role: "toolResult", toolCallId: "a", toolName: "cursor_bash", content: [{ type: "text", text: long }] },
-      { role: "toolResult", toolCallId: "b", toolName: "bash", content: [{ type: "text", text: long }] },
+      {
+        role: "toolResult",
+        toolCallId: "a",
+        toolName: "cursor_bash",
+        content: [{ type: "text", text: long }],
+      },
+      {
+        role: "toolResult",
+        toolCallId: "b",
+        toolName: "bash",
+        content: [{ type: "text", text: long }],
+      },
       { role: "user", content: "second" },
     ],
   });
@@ -440,10 +485,18 @@ const noDiff = () => ({ diff: "" });
 
 test("toolKey finds the payload among its sibling keys", () => {
   assert.equal(
-    toolKey({ hookAdditionalContexts: [], toolCallId: "x", startedAtMs: "1", shellToolCall: { args: {} } }),
+    toolKey({
+      hookAdditionalContexts: [],
+      toolCallId: "x",
+      startedAtMs: "1",
+      shellToolCall: { args: {} },
+    }),
     "shellToolCall",
   );
-  assert.equal(toolKey({ function: { name: "f" }, toolCallId: "x" }), "function");
+  assert.equal(
+    toolKey({ function: { name: "f" }, toolCallId: "x" }),
+    "function",
+  );
   assert.equal(toolKey({ toolCallId: "x" }), undefined);
 });
 
@@ -452,7 +505,10 @@ test("toolCallId cleans Cursor's ids and never repeats one", () => {
   const first = toolCallId("call-1-composer_call_abc\nfc_9_0", taken);
   assert.equal(first, "call-1-composer_call_abc");
   taken.add(first);
-  assert.equal(toolCallId("call-1-composer_call_abc\nfc_9_1", taken), "call-1-composer_call_abc-2");
+  assert.equal(
+    toolCallId("call-1-composer_call_abc\nfc_9_1", taken),
+    "call-1-composer_call_abc-2",
+  );
   assert.match(toolCallId("a b/c:d", new Set()), /^a_b_c_d$/);
   assert.equal(toolCallId("y".repeat(200), new Set()).length, 56);
   assert.equal(toolCallId(undefined, new Set()), "cursor-call");
@@ -460,7 +516,9 @@ test("toolCallId cleans Cursor's ids and never repeats one", () => {
 
 test("mapCall shapes arguments for Pi's own renderers", () => {
   assert.deepEqual(
-    mapCall("shellToolCall", { args: { command: "ls", timeout: 30000, workingDirectory: "" } }),
+    mapCall("shellToolCall", {
+      args: { command: "ls", timeout: 30000, workingDirectory: "" },
+    }),
     { name: "cursor_bash", args: { command: "ls" } },
   );
   assert.deepEqual(
@@ -472,34 +530,50 @@ test("mapCall shapes arguments for Pi's own renderers", () => {
     { name: "cursor_read", args: { path: "/a" } },
   );
   assert.deepEqual(
-    mapCall("globToolCall", { args: { globPattern: "*.ts", targetDirectory: "/d" } }),
+    mapCall("globToolCall", {
+      args: { globPattern: "*.ts", targetDirectory: "/d" },
+    }),
     { name: "cursor_find", args: { pattern: "*.ts", path: "/d" } },
   );
   assert.deepEqual(
-    mapCall("grepToolCall", { args: { pattern: "x", path: "/d", glob: "*.ts", outputMode: "content" } }),
+    mapCall("grepToolCall", {
+      args: { pattern: "x", path: "/d", glob: "*.ts", outputMode: "content" },
+    }),
     { name: "cursor_grep", args: { pattern: "x", path: "/d", glob: "*.ts" } },
   );
-  assert.deepEqual(mapCall("lsToolCall", { args: {} }), { name: "cursor_ls", args: {} });
-  assert.deepEqual(
-    mapCall("deleteToolCall", { args: { path: "/a" } }),
-    { name: "cursor_delete", args: { path: "/a" } },
-  );
+  assert.deepEqual(mapCall("lsToolCall", { args: {} }), {
+    name: "cursor_ls",
+    args: {},
+  });
+  assert.deepEqual(mapCall("deleteToolCall", { args: { path: "/a" } }), {
+    name: "cursor_delete",
+    args: { path: "/a" },
+  });
 });
 
 test("an unknown Cursor tool becomes a generic row with a summary", () => {
   assert.deepEqual(
     mapCall("webFetchToolCall", { args: { url: "https://example.com/a" } }),
-    { name: "cursor_tool", args: { tool: "WebFetch", summary: "https://example.com/a" } },
+    {
+      name: "cursor_tool",
+      args: { tool: "WebFetch", summary: "https://example.com/a" },
+    },
   );
   assert.deepEqual(
-    mapCall("function", { name: "mcp_search", arguments: '{"query":"needle"}' }),
+    mapCall("function", {
+      name: "mcp_search",
+      arguments: '{"query":"needle"}',
+    }),
     { name: "cursor_tool", args: { tool: "mcp_search", summary: "needle" } },
   );
   assert.deepEqual(
     mapCall("function", { name: "broken", arguments: "{not json" }),
     { name: "cursor_tool", args: { tool: "broken", summary: "{not json" } },
   );
-  assert.equal(mapCall("somethingNewToolCall", { args: {} }).args["tool"], "somethingNew");
+  assert.equal(
+    mapCall("somethingNewToolCall", { args: {} }).args["tool"],
+    "somethingNew",
+  );
 });
 
 test("a created file is a write row and a changed file an edit row", () => {
@@ -513,7 +587,13 @@ test("a created file is a write row and a changed file an edit row", () => {
   });
   const changed: CursorToolPayload = {
     args: { path: "/f", streamContent: "bye" },
-    result: { success: { path: "/f", beforeFullFileContent: "hello", afterFullFileContent: "bye" } },
+    result: {
+      success: {
+        path: "/f",
+        beforeFullFileContent: "hello",
+        afterFullFileContent: "bye",
+      },
+    },
   };
   assert.deepEqual(mapCall("editToolCall", changed), {
     name: "cursor_edit",
@@ -531,7 +611,14 @@ test("edit results carry a diff in Pi's format", () => {
     "editToolCall",
     {
       args: { path: "/f" },
-      result: { success: { path: "/f", beforeFullFileContent: "a\nb\n", afterFullFileContent: "a\nc\n", message: "updated" } },
+      result: {
+        success: {
+          path: "/f",
+          beforeFullFileContent: "a\nb\n",
+          afterFullFileContent: "a\nc\n",
+          message: "updated",
+        },
+      },
     },
     piDiff,
   );
@@ -546,7 +633,16 @@ test("a very long diff is cut", () => {
   const after = Array.from({ length: 500 }, (_, i) => `new ${i}`).join("\n");
   const result = mapResult(
     "editToolCall",
-    { args: { path: "/f" }, result: { success: { path: "/f", beforeFullFileContent: before, afterFullFileContent: after } } },
+    {
+      args: { path: "/f" },
+      result: {
+        success: {
+          path: "/f",
+          beforeFullFileContent: before,
+          afterFullFileContent: after,
+        },
+      },
+    },
     piDiff,
   );
   const lines = String(result.details["diff"]).split("\n");
@@ -557,7 +653,11 @@ test("a very long diff is cut", () => {
 test("results for failures, rejections and missing results", () => {
   const shellFailure = mapResult(
     "shellToolCall",
-    { result: { failure: { exitCode: 2, stdout: "out\n", stderr: "err\n", signal: "" } } },
+    {
+      result: {
+        failure: { exitCode: 2, stdout: "out\n", stderr: "err\n", signal: "" },
+      },
+    },
     noDiff,
   );
   assert.equal(shellFailure.isError, true);
@@ -565,25 +665,39 @@ test("results for failures, rejections and missing results", () => {
 
   const killed = mapResult(
     "shellToolCall",
-    { result: { failure: { exitCode: 143, stdout: "", stderr: "", signal: "SIGTERM" } } },
+    {
+      result: {
+        failure: { exitCode: 143, stdout: "", stderr: "", signal: "SIGTERM" },
+      },
+    },
     noDiff,
   );
   assert.equal(killed.text, "Command was terminated by SIGTERM");
 
   const rejected = mapResult(
     "shellToolCall",
-    { result: { rejected: { command: "rm -rf /", reason: "blocked by policy" } } },
+    {
+      result: {
+        rejected: { command: "rm -rf /", reason: "blocked by policy" },
+      },
+    },
     noDiff,
   );
   assert.equal(rejected.isError, true);
-  assert.equal(rejected.text, "Cursor did not run this command: blocked by policy");
+  assert.equal(
+    rejected.text,
+    "Cursor did not run this command: blocked by policy",
+  );
 
   const readError = mapResult(
     "readToolCall",
     { result: { error: { message: "ENOENT: no such file" } } },
     noDiff,
   );
-  assert.deepEqual([readError.isError, readError.text], [true, "ENOENT: no such file"]);
+  assert.deepEqual(
+    [readError.isError, readError.text],
+    [true, "ENOENT: no such file"],
+  );
 
   const unfinished = mapResult("readToolCall", {}, noDiff);
   assert.equal(unfinished.isError, true);
@@ -602,7 +716,11 @@ test("grep, glob and ls results read like Pi's own", () => {
                   {
                     file: "./a.ts",
                     matches: [
-                      { lineNumber: 3, content: "needle here", isContextLine: false },
+                      {
+                        lineNumber: 3,
+                        content: "needle here",
+                        isContextLine: false,
+                      },
                       { lineNumber: 4, content: "next", isContextLine: true },
                     ],
                   },
@@ -619,22 +737,45 @@ test("grep, glob and ls results read like Pi's own", () => {
 
   const none = mapResult(
     "grepToolCall",
-    { result: { success: { workspaceResults: { "/w": { content: { matches: [] } } } } } },
+    {
+      result: {
+        success: { workspaceResults: { "/w": { content: { matches: [] } } } },
+      },
+    },
     noDiff,
   );
   assert.equal(none.text, "No matches found");
 
-  const noFiles = mapResult("globToolCall", { result: { success: { files: [] } } }, noDiff);
+  const noFiles = mapResult(
+    "globToolCall",
+    { result: { success: { files: [] } } },
+    noDiff,
+  );
   assert.equal(noFiles.text, "No files found matching pattern");
 
-  const listing = mapResult("lsToolCall", { result: { success: { entries: ["a", { name: "b" }] } } }, noDiff);
+  const listing = mapResult(
+    "lsToolCall",
+    { result: { success: { entries: ["a", { name: "b" }] } } },
+    noDiff,
+  );
   assert.equal(listing.text, "a\nb");
-  const shape = mapResult("lsToolCall", { result: { success: { weird: 1 } } }, noDiff);
-  assert.equal(shape.text, '{"weird":1}', "an unknown shape is shown, not hidden");
+  const shape = mapResult(
+    "lsToolCall",
+    { result: { success: { weird: 1 } } },
+    noDiff,
+  );
+  assert.equal(
+    shape.text,
+    '{"weird":1}',
+    "an unknown shape is shown, not hidden",
+  );
 });
 
 test("output over Pi's limits is cut from the end Pi would keep", () => {
-  const lines = Array.from({ length: MAX_OUTPUT_LINES + 50 }, (_, i) => `line ${i}`);
+  const lines = Array.from(
+    { length: MAX_OUTPUT_LINES + 50 },
+    (_, i) => `line ${i}`,
+  );
   const head = limitOutput(lines.join("\n"), "head");
   assert.equal(head.text.split("\n")[0], "line 0");
   assert.equal(head.text.split("\n").length, MAX_OUTPUT_LINES);

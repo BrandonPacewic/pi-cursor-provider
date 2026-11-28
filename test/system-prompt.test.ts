@@ -13,7 +13,8 @@ const piSystem = {
   timestamp: 0,
   sections: {
     preamble: "You are an expert coding assistant operating inside pi.",
-    tools: "<tools>\n- read: Read file contents\n- bash: Execute bash commands\n</tools>",
+    tools:
+      "<tools>\n- read: Read file contents\n- bash: Execute bash commands\n</tools>",
     rules: "<rules>\n- Use bash for file operations\n</rules>",
     docs: "<docs>\nPi documentation: /opt/pi/README.md\n</docs>",
     project_context:
@@ -64,7 +65,10 @@ test("off mode sends nothing", () => {
 test("a section Pi adds later passes through the filter", () => {
   const withNew = {
     ...piSystem,
-    sections: { ...piSystem.sections, extension_notes: "<extension_notes>Be kind.</extension_notes>" },
+    sections: {
+      ...piSystem.sections,
+      extension_notes: "<extension_notes>Be kind.</extension_notes>",
+    },
   };
   const text = cursorSystemPrompt(contextOf(withNew, user), "filtered");
   assert.match(text ?? "", /Be kind\./);
@@ -84,7 +88,10 @@ test("later system messages patch and remove sections before filtering", () => {
 });
 
 test("a legacy plain systemPrompt field is forwarded whole", () => {
-  const legacy = { systemPrompt: "Legacy prompt text", messages: [user] } as unknown as Context;
+  const legacy = {
+    systemPrompt: "Legacy prompt text",
+    messages: [user],
+  } as unknown as Context;
   const text = cursorSystemPrompt(legacy, "filtered");
   assert.ok(text?.endsWith("Legacy prompt text"));
 });

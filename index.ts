@@ -43,13 +43,7 @@ import type {
   ExtensionAPI,
   ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
-import {
-  type CursorModelDef,
-  ModelCatalog,
-  parseAgentModelsOutput,
-  STATIC_MODELS,
-} from "./models.ts";
-import { registerCursorToolRows, piDiff } from "./cursor-tool-rows.ts";
+import { piDiff, registerCursorToolRows } from "./cursor-tool-rows.ts";
 import {
   type CursorToolPayload,
   isCursorToolName,
@@ -62,6 +56,12 @@ import {
   toolResults,
   unfinishedResult,
 } from "./cursor-tools.ts";
+import {
+  type CursorModelDef,
+  ModelCatalog,
+  parseAgentModelsOutput,
+  STATIC_MODELS,
+} from "./models.ts";
 import { cursorSystemPrompt } from "./system-prompt.ts";
 
 // ---------------------------------------------------------------------------
@@ -288,7 +288,9 @@ async function serializeContext(
       for (const block of msg.content) {
         if (block.type === "text") parts.push(block.text);
         else if (block.type === "toolCall") {
-          parts.push(`[Tool call: ${block.name} ${JSON.stringify(block.arguments)}]`);
+          parts.push(
+            `[Tool call: ${block.name} ${JSON.stringify(block.arguments)}]`,
+          );
         }
       }
       const text = parts.join("\n");
@@ -298,7 +300,10 @@ async function serializeContext(
     } else if (msg.role === "toolResult") {
       let text = await serializeContentBlocks(msg.content, state);
       // Cursor ran these itself and summarised them in its answer; a replay needs the gist only.
-      if (isCursorToolName(msg.toolName) && text.length > REPLAYED_CURSOR_RESULT_CHARS) {
+      if (
+        isCursorToolName(msg.toolName) &&
+        text.length > REPLAYED_CURSOR_RESULT_CHARS
+      ) {
         text = `${text.slice(0, REPLAYED_CURSOR_RESULT_CHARS)}\n[output cut]`;
       }
       if (text.trim()) {
@@ -520,7 +525,12 @@ function streamCursorCli(
       // Cursor's tool calls, by Cursor's call id, until Pi has a block for each one.
       const toolCalls = new Map<
         string,
-        { piId?: string; cliKey: string; payload: CursorToolPayload; done: boolean }
+        {
+          piId?: string;
+          cliKey: string;
+          payload: CursorToolPayload;
+          done: boolean;
+        }
       >();
       const usedToolIds = new Set<string>();
 
@@ -633,7 +643,11 @@ function streamCursorCli(
           arguments: {},
         });
         const idx = output.content.length - 1;
-        stream.push({ type: "toolcall_start", contentIndex: idx, partial: output });
+        stream.push({
+          type: "toolcall_start",
+          contentIndex: idx,
+          partial: output,
+        });
         const block = output.content[idx] as ToolCall;
         block.arguments = mapped.args as ToolCall["arguments"];
         stream.push({
@@ -802,7 +816,9 @@ function streamCursorCli(
               toolResults.set(call.piId, unfinishedResult());
             }
           }
-          const reason = output.content.some((block) => block.type === "toolCall")
+          const reason = output.content.some(
+            (block) => block.type === "toolCall",
+          )
             ? "toolUse"
             : "stop";
           output.stopReason = reason;
@@ -996,7 +1012,10 @@ export default async function (pi: ExtensionAPI) {
     }
     const lost = catalog.unreachable();
     if (lost.length > 0) {
-      const sample = lost.slice(0, 3).map((def) => def.id).join(", ");
+      const sample = lost
+        .slice(0, 3)
+        .map((def) => def.id)
+        .join(", ");
       return `${lost.length} Cursor model variants cannot be selected from Pi (${sample}${lost.length > 3 ? ", ..." : ""}).`;
     }
     return undefined;
@@ -1030,10 +1049,7 @@ export default async function (pi: ExtensionAPI) {
           const data = entry.data as
             | { chatId?: unknown; workspace?: unknown }
             | undefined;
-          if (
-            typeof data?.chatId === "string" &&
-            data.workspace === ctx.cwd
-          ) {
+          if (typeof data?.chatId === "string" && data.workspace === ctx.cwd) {
             mainSession.chatId = data.chatId;
             mainSession.workspace = ctx.cwd;
           } else {

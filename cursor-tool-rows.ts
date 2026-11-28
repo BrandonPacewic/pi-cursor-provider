@@ -48,12 +48,16 @@ type RenderContext = Parameters<NonNullable<ToolDefinition["renderCall"]>>[2];
 /** The arguments are checked against this before Pi runs a tool, so it must accept all of them. */
 function anyArguments(...strings: string[]) {
   return Type.Object(
-    Object.fromEntries(strings.map((name) => [name, Type.Optional(Type.String())])),
+    Object.fromEntries(
+      strings.map((name) => [name, Type.Optional(Type.String())]),
+    ),
     { additionalProperties: true },
   );
 }
 
-function resultText(result: { content: Array<{ type: string; text?: string }> }): string {
+function resultText(result: {
+  content: Array<{ type: string; text?: string }>;
+}): string {
   return result.content
     .filter((part) => part.type === "text")
     .map((part) => part.text ?? "")
@@ -70,7 +74,8 @@ function renderOutput(
   previewLines: number,
   lastComponent: unknown,
 ): Text {
-  const component = lastComponent instanceof Text ? lastComponent : new Text("", 0, 0);
+  const component =
+    lastComponent instanceof Text ? lastComponent : new Text("", 0, 0);
   const output = resultText(result);
   const lines = output ? output.split("\n") : [];
   if (lines.length === 0) {
@@ -87,8 +92,14 @@ function renderOutput(
   return component;
 }
 
-function titledCall(title: string, detail: string, theme: Theme, lastComponent: unknown): Text {
-  const component = lastComponent instanceof Text ? lastComponent : new Text("", 0, 0);
+function titledCall(
+  title: string,
+  detail: string,
+  theme: Theme,
+  lastComponent: unknown,
+): Text {
+  const component =
+    lastComponent instanceof Text ? lastComponent : new Text("", 0, 0);
   const suffix = detail ? ` ${theme.fg("accent", detail)}` : "";
   component.setText(`${theme.fg("toolTitle", theme.bold(title))}${suffix}`);
   return component;
@@ -96,9 +107,7 @@ function titledCall(title: string, detail: string, theme: Theme, lastComponent: 
 
 function builtIn(
   definition: ToolDefinition,
-  adjust?: (
-    renderers: Renderers,
-  ) => Renderers,
+  adjust?: (renderers: Renderers) => Renderers,
 ): Renderers {
   const renderers: Renderers = {
     renderCall: definition.renderCall,
@@ -132,13 +141,23 @@ function proxySpecs(cwd: string): ProxySpec[] {
         // Pi times a row from when it started to when its result arrived. For a replay that is
         // nothing, so use the time Cursor reported.
         renderResult(result, options, theme, context) {
-          const elapsed = (result.details as { cursorElapsedMs?: unknown } | undefined)?.cursorElapsedMs;
+          const elapsed = (
+            result.details as { cursorElapsedMs?: unknown } | undefined
+          )?.cursorElapsedMs;
           if (typeof elapsed === "number" && !options.isPartial) {
-            const state = context.state as { startedAt?: number; endedAt?: number };
+            const state = context.state as {
+              startedAt?: number;
+              endedAt?: number;
+            };
             state.endedAt ??= Date.now();
             state.startedAt = state.endedAt - elapsed;
           }
-          return base.renderResult?.(result, options, theme, context) as ReturnType<NonNullable<Renderers["renderResult"]>>;
+          return base.renderResult?.(
+            result,
+            options,
+            theme,
+            context,
+          ) as ReturnType<NonNullable<Renderers["renderResult"]>>;
         },
       })),
     },
@@ -191,9 +210,21 @@ function proxySpecs(cwd: string): ProxySpec[] {
       fields: ["path"],
       renderers: {
         renderCall: (args, theme, context: RenderContext) =>
-          titledCall("delete", shortPath((args as { path?: unknown }).path), theme, context.lastComponent),
+          titledCall(
+            "delete",
+            shortPath((args as { path?: unknown }).path),
+            theme,
+            context.lastComponent,
+          ),
         renderResult: (result, options, theme, context: RenderContext) =>
-          renderOutput(result, options.expanded, context.isError, theme, 3, context.lastComponent),
+          renderOutput(
+            result,
+            options.expanded,
+            context.isError,
+            theme,
+            3,
+            context.lastComponent,
+          ),
       },
     },
     {
@@ -203,7 +234,10 @@ function proxySpecs(cwd: string): ProxySpec[] {
       fields: ["tool", "summary"],
       renderers: {
         renderCall: (args, theme, context: RenderContext) => {
-          const { tool, summary } = args as { tool?: unknown; summary?: unknown };
+          const { tool, summary } = args as {
+            tool?: unknown;
+            summary?: unknown;
+          };
           return titledCall(
             typeof tool === "string" && tool ? tool : "cursor",
             typeof summary === "string" ? summary : "",
@@ -212,7 +246,14 @@ function proxySpecs(cwd: string): ProxySpec[] {
           );
         },
         renderResult: (result, options, theme, context: RenderContext) =>
-          renderOutput(result, options.expanded, context.isError, theme, 8, context.lastComponent),
+          renderOutput(
+            result,
+            options.expanded,
+            context.isError,
+            theme,
+            8,
+            context.lastComponent,
+          ),
       },
     },
   ];
@@ -242,10 +283,14 @@ export function registerCursorToolRows(
           content: [
             {
               type: "text" as const,
-              text: held?.text ?? "Cursor reported no result for this tool call.",
+              text:
+                held?.text ?? "Cursor reported no result for this tool call.",
             },
           ],
-          details: { ...held?.details, cursorFailed: held ? held.isError : true },
+          details: {
+            ...held?.details,
+            cursorFailed: held ? held.isError : true,
+          },
           terminate: true,
         };
       },
@@ -255,16 +300,19 @@ export function registerCursorToolRows(
   // A failed Cursor call still has to terminate, so it cannot throw; mark it as an error here.
   pi.on("tool_result", async (event) => {
     if (!isCursorToolName(event.toolName)) return undefined;
-    const failed = (event.details as { cursorFailed?: unknown } | undefined)?.cursorFailed;
+    const failed = (event.details as { cursorFailed?: unknown } | undefined)
+      ?.cursorFailed;
     return failed === true ? { isError: true } : undefined;
   });
 
   const sync = (provider: string | undefined) => {
     const active = pi.getActiveTools();
     const others = active.filter((name) => !isCursorToolName(name));
-    const wanted = provider === "cursor" ? [...others, ...CURSOR_TOOL_NAMES] : others;
+    const wanted =
+      provider === "cursor" ? [...others, ...CURSOR_TOOL_NAMES] : others;
     const same =
-      wanted.length === active.length && wanted.every((name) => active.includes(name));
+      wanted.length === active.length &&
+      wanted.every((name) => active.includes(name));
     if (!same) pi.setActiveTools(wanted);
   };
   pi.on("session_start", async (_event, ctx) => sync(ctx.model?.provider));

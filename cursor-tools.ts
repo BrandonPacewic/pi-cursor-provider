@@ -50,7 +50,8 @@ export function toolKey(toolCall: Record<string, unknown>): string | undefined {
     (key) => record(toolCall[key]) !== undefined,
   );
   return (
-    keys.find((key) => key === "function" || key.endsWith("ToolCall")) ?? keys[0]
+    keys.find((key) => key === "function" || key.endsWith("ToolCall")) ??
+    keys[0]
   );
 }
 
@@ -110,7 +111,9 @@ function text(value: unknown): string | undefined {
 }
 
 function count(value: unknown): number | undefined {
-  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+  return typeof value === "number" && Number.isFinite(value)
+    ? value
+    : undefined;
 }
 
 function record(value: unknown): Record<string, unknown> | undefined {
@@ -164,7 +167,10 @@ function functionArgs(payload: CursorToolPayload): Record<string, unknown> {
  * The Pi tool call for a Cursor tool call. The arguments are shaped for Pi's own renderers, which
  * read `command`, `path`, `pattern` and `content`.
  */
-export function mapCall(cliKey: string, payload: CursorToolPayload): MappedCall {
+export function mapCall(
+  cliKey: string,
+  payload: CursorToolPayload,
+): MappedCall {
   const args = payload.args ?? {};
   switch (cliKey) {
     case "shellToolCall":
@@ -173,7 +179,9 @@ export function mapCall(cliKey: string, payload: CursorToolPayload): MappedCall 
         args: { command: text(args["command"]) ?? "" },
       };
     case "readToolCall": {
-      const mapped: Record<string, unknown> = { path: text(args["path"]) ?? "" };
+      const mapped: Record<string, unknown> = {
+        path: text(args["path"]) ?? "",
+      };
       const offset = count(args["offset"]);
       const limit = count(args["limit"]);
       if (offset !== undefined) mapped["offset"] = offset;
@@ -186,7 +194,8 @@ export function mapCall(cliKey: string, payload: CursorToolPayload): MappedCall 
       const success = record(payload.result?.["success"]);
       const created =
         cliKey === "writeToolCall" ||
-        (success !== undefined && success["beforeFullFileContent"] === undefined);
+        (success !== undefined &&
+          success["beforeFullFileContent"] === undefined);
       if (!created) return { name: CURSOR_TOOL.edit, args: { path } };
       const content =
         text(success?.["afterFullFileContent"]) ??
@@ -200,7 +209,8 @@ export function mapCall(cliKey: string, payload: CursorToolPayload): MappedCall 
       const mapped: Record<string, unknown> = {
         pattern: text(args["globPattern"]) ?? text(args["glob_pattern"]) ?? "",
       };
-      const path = text(args["targetDirectory"]) ?? text(args["target_directory"]);
+      const path =
+        text(args["targetDirectory"]) ?? text(args["target_directory"]);
       if (path) mapped["path"] = path;
       return { name: CURSOR_TOOL.find, args: mapped };
     }
@@ -222,7 +232,10 @@ export function mapCall(cliKey: string, payload: CursorToolPayload): MappedCall 
       return { name: CURSOR_TOOL.ls, args: path ? { path } : {} };
     }
     case "deleteToolCall":
-      return { name: CURSOR_TOOL.delete, args: { path: text(args["path"]) ?? "" } };
+      return {
+        name: CURSOR_TOOL.delete,
+        args: { path: text(args["path"]) ?? "" },
+      };
     default: {
       const input = cliKey === "function" ? functionArgs(payload) : args;
       return {
@@ -273,7 +286,8 @@ export function limitOutput(
   let truncatedBy: "lines" | "bytes" = "lines";
   for (const line of keep === "head" ? lines : [...lines].reverse()) {
     if (picked.length >= MAX_OUTPUT_LINES) break;
-    const lineBytes = Buffer.byteLength(line, "utf8") + (picked.length > 0 ? 1 : 0);
+    const lineBytes =
+      Buffer.byteLength(line, "utf8") + (picked.length > 0 ? 1 : 0);
     if (bytes + lineBytes > MAX_OUTPUT_BYTES) {
       truncatedBy = "bytes";
       break;
@@ -286,7 +300,10 @@ export function limitOutput(
   let kept = picked.join("\n");
   if (picked.length === 0) {
     // One line is over the byte limit by itself.
-    kept = keep === "head" ? value.slice(0, MAX_OUTPUT_BYTES) : value.slice(-MAX_OUTPUT_BYTES);
+    kept =
+      keep === "head"
+        ? value.slice(0, MAX_OUTPUT_BYTES)
+        : value.slice(-MAX_OUTPUT_BYTES);
     truncatedBy = "bytes";
   }
   return {
@@ -351,9 +368,13 @@ function grepText(success: Record<string, unknown>): string {
   const lines: string[] = [];
   const shown = (entry: Record<string, unknown>) => {
     const content = record(entry["content"]);
-    for (const file of Array.isArray(content?.["matches"]) ? content["matches"] : []) {
+    for (const file of Array.isArray(content?.["matches"])
+      ? content["matches"]
+      : []) {
       const group = record(file);
-      for (const match of Array.isArray(group?.["matches"]) ? group["matches"] : []) {
+      for (const match of Array.isArray(group?.["matches"])
+        ? group["matches"]
+        : []) {
         const hit = record(match);
         if (!hit) continue;
         const marker = hit["isContextLine"] === true ? "-" : ":";
@@ -362,11 +383,15 @@ function grepText(success: Record<string, unknown>): string {
         );
       }
     }
-    for (const file of Array.isArray(content?.["files"]) ? content["files"] : []) {
+    for (const file of Array.isArray(content?.["files"])
+      ? content["files"]
+      : []) {
       lines.push(filePath(record(file)?.["path"] ?? file));
     }
   };
-  for (const entry of Object.values(record(success["workspaceResults"]) ?? {})) {
+  for (const entry of Object.values(
+    record(success["workspaceResults"]) ?? {},
+  )) {
     const workspace = record(entry);
     if (workspace) shown(workspace);
   }
@@ -384,7 +409,13 @@ function listText(success: Record<string, unknown>): string {
     const list = success[key];
     if (!Array.isArray(list)) continue;
     return list
-      .map((item) => text(item) ?? text(record(item)?.["name"]) ?? text(record(item)?.["path"]) ?? brief(item))
+      .map(
+        (item) =>
+          text(item) ??
+          text(record(item)?.["name"]) ??
+          text(record(item)?.["path"]) ??
+          brief(item),
+      )
       .join("\n");
   }
   return brief(success, 2000);
@@ -399,7 +430,9 @@ function genericText(success: Record<string, unknown>): string {
 }
 
 function executionMs(result: Record<string, unknown>): number | undefined {
-  return count(result["executionTime"]) ?? count(result["localExecutionTimeMs"]);
+  return (
+    count(result["executionTime"]) ?? count(result["localExecutionTimeMs"])
+  );
 }
 
 function finish(
@@ -443,9 +476,16 @@ export function mapResult(
   if (success !== undefined && failure === undefined) {
     switch (cliKey) {
       case "shellToolCall": {
-        const output = shellText(success).trim() ? shellText(success) : "(no output)";
+        const output = shellText(success).trim()
+          ? shellText(success)
+          : "(no output)";
         const ms = executionMs(success);
-        return finish(output, "tail", false, ms === undefined ? {} : { cursorElapsedMs: ms });
+        return finish(
+          output,
+          "tail",
+          false,
+          ms === undefined ? {} : { cursorElapsedMs: ms },
+        );
       }
       case "readToolCall":
         return finish(text(success["content"]) ?? "", "head", false);
@@ -453,7 +493,8 @@ export function mapResult(
       case "writeToolCall": {
         const after = text(success["afterFullFileContent"]);
         const before = text(success["beforeFullFileContent"]);
-        const path = text(success["path"]) ?? text(payload.args?.["path"]) ?? "";
+        const path =
+          text(success["path"]) ?? text(payload.args?.["path"]) ?? "";
         if (before === undefined) {
           return finish(
             text(success["message"]) ?? `Wrote ${path}`,
@@ -487,7 +528,10 @@ export function mapResult(
         return finish(listText(success), "head", false);
       case "deleteToolCall": {
         const path =
-          text(success["path"]) ?? text(success["deletedFile"]) ?? text(payload.args?.["path"]) ?? "";
+          text(success["path"]) ??
+          text(success["deletedFile"]) ??
+          text(payload.args?.["path"]) ??
+          "";
         return finish(`Deleted ${path}`, "head", false);
       }
       default:
@@ -511,9 +555,18 @@ export function mapResult(
           : reason;
     const body = output ? `${output}\n\n${status}` : status;
     const ms = executionMs(detail);
-    return finish(body, "tail", true, ms === undefined ? {} : { cursorElapsedMs: ms });
+    return finish(
+      body,
+      "tail",
+      true,
+      ms === undefined ? {} : { cursorElapsedMs: ms },
+    );
   }
-  return finish(rejected ? `Cursor did not run this: ${reason}` : reason, "head", true);
+  return finish(
+    rejected ? `Cursor did not run this: ${reason}` : reason,
+    "head",
+    true,
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -530,7 +583,8 @@ export function toolCallId(
   taken: ReadonlySet<string>,
 ): string {
   const first = (cursorCallId ?? "").split("\n")[0] ?? "";
-  const base = first.replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 56) || "cursor-call";
+  const base =
+    first.replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 56) || "cursor-call";
   let id = base;
   for (let n = 2; taken.has(id); n += 1) id = `${base}-${n}`;
   return id;

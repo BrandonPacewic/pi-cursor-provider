@@ -8,9 +8,5 @@
     "noEmit": true,
     "rewriteRelativeImportExtensions": true
   },
-  "include": [
-    "index.ts",
-    "*.ts",
-    "test/**/*.ts"
-  ]
+  "include": ["index.ts", "*.ts", "test/**/*.ts"]
 }
