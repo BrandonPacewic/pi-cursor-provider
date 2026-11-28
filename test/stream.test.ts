@@ -125,6 +125,9 @@ async function runUnsafe(
       provider = config;
     },
     registerCommand: () => {},
+    registerTool: () => {},
+    getActiveTools: () => [],
+    setActiveTools: () => {},
     on: () => {},
   } as unknown as ExtensionAPI);
   assert.ok(provider?.streamSimple);
@@ -415,6 +418,9 @@ async function loadExtension(env: Record<string, string | undefined>) {
     registerCommand: (name: string, command: { handler: (args: string, ctx: unknown) => unknown }) => {
       commands.set(name, command);
     },
+    registerTool: () => {},
+    getActiveTools: () => [],
+    setActiveTools: () => {},
     on: (name: string, handler: (event: unknown, ctx: unknown) => unknown) => {
       handlers.set(name, handler);
     },

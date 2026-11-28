@@ -39,6 +39,8 @@
     "index.ts",
     "system-prompt.ts",
     "models.ts",
+    "cursor-tool-rows.ts",
+    "cursor-tools.ts",
     "README.md",
     "README.zh-CN.md",
     "LICENSE",
@@ -56,7 +58,8 @@
   },
   "peerDependencies": {
     "@earendil-works/pi-ai": "*",
-    "@earendil-works/pi-coding-agent": "*"
+    "@earendil-works/pi-coding-agent": "*",
+    "@earendil-works/pi-tui": "*"
   },
   "scripts": {
     "lint": "biome lint",
@@ -73,6 +76,9 @@
       "optional": true
     },
     "@earendil-works/pi-coding-agent": {
+      "optional": true
+    },
+    "@earendil-works/pi-tui": {
       "optional": true
     }
   }

@@ -36,6 +36,7 @@ import type {
   SimpleStreamOptions,
   TextContent,
   ThinkingContent,
+  ToolCall,
 } from "@earendil-works/pi-ai";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import type {
@@ -48,6 +49,19 @@ import {
   parseAgentModelsOutput,
   STATIC_MODELS,
 } from "./models.ts";
+import { registerCursorToolRows, piDiff } from "./cursor-tool-rows.ts";
+import {
+  type CursorToolPayload,
+  isCursorToolName,
+  isHiddenCall,
+  mapCall,
+  mapResult,
+  needsResultToChooseRow,
+  toolCallId,
+  toolKey,
+  toolResults,
+  unfinishedResult,
+} from "./cursor-tools.ts";
 import { cursorSystemPrompt } from "./system-prompt.ts";
 
 // ---------------------------------------------------------------------------
@@ -68,6 +82,8 @@ const DEFAULT_DISCOVERY_TIMEOUT_MS = 15_000;
 const DEFAULT_REQUEST_TIMEOUT_MS = 600_000;
 const DEFAULT_MAX_PROMPT_CHARS = 4_000_000;
 const MAX_STDERR_CHARS = 100_000;
+/** How much of a Cursor tool's output is sent back when a whole transcript is replayed. */
+const REPLAYED_CURSOR_RESULT_CHARS = 2_000;
 
 function positiveEnv(name: string, fallback: number): number {
   const value = Number(process.env[name]);
@@ -268,15 +284,23 @@ async function serializeContext(
           : await serializeContentBlocks(msg.content, state);
       lines.push(`[User]\n${text}`);
     } else if (msg.role === "assistant") {
-      const text = msg.content
-        .filter((c): c is TextContent => c.type === "text")
-        .map((c) => c.text)
-        .join("\n");
+      const parts: string[] = [];
+      for (const block of msg.content) {
+        if (block.type === "text") parts.push(block.text);
+        else if (block.type === "toolCall") {
+          parts.push(`[Tool call: ${block.name} ${JSON.stringify(block.arguments)}]`);
+        }
+      }
+      const text = parts.join("\n");
       if (text.trim()) {
         lines.push(`[Assistant]\n${text}`);
       }
     } else if (msg.role === "toolResult") {
-      const text = await serializeContentBlocks(msg.content, state);
+      let text = await serializeContentBlocks(msg.content, state);
+      // Cursor ran these itself and summarised them in its answer; a replay needs the gist only.
+      if (isCursorToolName(msg.toolName) && text.length > REPLAYED_CURSOR_RESULT_CHARS) {
+        text = `${text.slice(0, REPLAYED_CURSOR_RESULT_CHARS)}\n[output cut]`;
+      }
       if (text.trim()) {
         lines.push(`[Tool result: ${msg.toolName}]\n${text}`);
       }
@@ -316,21 +340,18 @@ interface CursorAssistantEvent {
   model_call_id?: string;
 }
 
-interface CursorToolCallPayload {
-  args?: Record<string, unknown>;
-  name?: string;
-  arguments?: string;
-  result?: {
-    success?: Record<string, unknown>;
-    rejected?: { reason?: string };
-    error?: { message?: string };
-  };
-}
-
 interface CursorToolCallEvent {
   type: "tool_call";
   subtype: "started" | "completed";
-  tool_call: Record<string, CursorToolCallPayload>;
+  /** Cursor's id for the call; it has a newline and a suffix, see `toolCallId`. */
+  call_id?: string;
+  tool_call: Record<string, unknown>;
+}
+
+interface CursorThinkingEvent {
+  type: "thinking";
+  subtype: "delta" | "completed";
+  text?: string;
 }
 
 interface CursorResultEvent {
@@ -379,72 +400,6 @@ function isNewAssistantDelta(event: CursorAssistantEvent): boolean {
     typeof event.model_call_id === "string" && event.model_call_id.length > 0;
   if (hasTs || hasMc) return hasTs && !hasMc;
   return true;
-}
-
-// ---------------------------------------------------------------------------
-// Tool name mapping — CLI camelCase key → Pi display name
-// ---------------------------------------------------------------------------
-
-const TOOL_NAME_MAP: Record<string, string> = {
-  shellToolCall: "Shell",
-  readToolCall: "Read",
-  editToolCall: "Edit",
-  writeToolCall: "Write",
-  deleteToolCall: "Delete",
-  grepToolCall: "Grep",
-  globToolCall: "Glob",
-  lsToolCall: "Ls",
-  todoToolCall: "Todo",
-  updateTodosToolCall: "UpdateTodos",
-  findToolCall: "Find",
-  webFetchToolCall: "WebFetch",
-  webSearchToolCall: "WebSearch",
-  taskToolCall: "Task",
-  generateImageToolCall: "GenerateImage",
-};
-
-function toPiToolName(cliKey: string): string {
-  return TOOL_NAME_MAP[cliKey] ?? cliKey.replace(/ToolCall$/, "");
-}
-
-function briefArg(value: unknown, max = 80): string {
-  if (typeof value === "string") {
-    const trimmed = value.replace(/\s+/g, " ").trim();
-    return trimmed.length > max ? `${trimmed.slice(0, max)}…` : trimmed;
-  }
-  if (value == null) return "";
-  const raw = JSON.stringify(value);
-  return raw.length > max ? `${raw.slice(0, max)}…` : raw;
-}
-
-/** One-line thinking trace for a Cursor CLI tool call. Not a Pi-executable toolCall. */
-function formatToolActivity(
-  cliKey: string,
-  payload: CursorToolCallPayload,
-): string {
-  if (cliKey === "function") {
-    const name = payload.name ?? "Function";
-    const args = payload.arguments ?? briefArg(payload.args);
-    return args ? `${name} ${args}` : name;
-  }
-  const name = toPiToolName(cliKey);
-  const args = payload.args ?? {};
-  const primary =
-    args["path"] ??
-    args["command"] ??
-    args["pattern"] ??
-    args["globPattern"] ??
-    args["glob_pattern"] ??
-    args["url"] ??
-    args["search_term"] ??
-    args["searchTerm"] ??
-    args["query"] ??
-    args["target_directory"] ??
-    args["targetDirectory"];
-  const primaryText = briefArg(primary);
-  if (primaryText) return `${name} ${primaryText}`;
-  const rest = briefArg(args);
-  return rest && rest !== "{}" ? `${name} ${rest}` : name;
 }
 
 /**
@@ -562,6 +517,12 @@ function streamCursorCli(
       let segmentText = "";
       let responseSessionId: string | undefined;
       let malformedLines = 0;
+      // Cursor's tool calls, by Cursor's call id, until Pi has a block for each one.
+      const toolCalls = new Map<
+        string,
+        { piId?: string; cliKey: string; payload: CursorToolPayload; done: boolean }
+      >();
+      const usedToolIds = new Set<string>();
 
       const closeTextBlock = () => {
         if (!textBlockOpen) return;
@@ -593,6 +554,14 @@ function streamCursorCli(
         closeTextBlock();
         closeThinkingBlock();
       };
+
+      /** Whether Cursor produced an answer or a tool call, as opposed to nothing the user can see. */
+      const hasVisibleOutput = () =>
+        output.content.some(
+          (block) =>
+            block.type === "toolCall" ||
+            (block.type === "text" && block.text.length > 0),
+        );
 
       const appendText = (delta: string) => {
         if (!delta) return;
@@ -646,6 +615,41 @@ function streamCursorCli(
         });
       };
 
+      /** A Pi tool call block for a Cursor tool call, so Pi draws it as a tool row. */
+      const addToolCall = (
+        callId: string,
+        call: { piId?: string; cliKey: string; payload: CursorToolPayload },
+      ) => {
+        if (firstTokenTime === undefined) firstTokenTime = Date.now();
+        closeOpenBlock();
+        const mapped = mapCall(call.cliKey, call.payload);
+        const id = toolCallId(callId, usedToolIds);
+        usedToolIds.add(id);
+        call.piId = id;
+        output.content.push({
+          type: "toolCall",
+          id,
+          name: mapped.name,
+          arguments: {},
+        });
+        const idx = output.content.length - 1;
+        stream.push({ type: "toolcall_start", contentIndex: idx, partial: output });
+        const block = output.content[idx] as ToolCall;
+        block.arguments = mapped.args as ToolCall["arguments"];
+        stream.push({
+          type: "toolcall_delta",
+          contentIndex: idx,
+          delta: JSON.stringify(mapped.args),
+          partial: output,
+        });
+        stream.push({
+          type: "toolcall_end",
+          contentIndex: idx,
+          toolCall: block,
+          partial: output,
+        });
+      };
+
       const stdout = child.stdout;
       if (!stdout) throw new Error("Cursor CLI stdout pipe is unavailable");
       const rl = createInterface({ input: stdout, crlfDelay: Infinity });
@@ -677,23 +681,46 @@ function streamCursorCli(
           return;
         }
 
+        if (event.type === "thinking") {
+          const te = event as CursorThinkingEvent;
+          if (te.subtype === "delta" && te.text) {
+            appendThinking(te.text);
+          } else if (te.subtype === "completed") {
+            closeThinkingBlock();
+          }
+          return;
+        }
+
         if (event.type === "tool_call") {
           const tce = event as CursorToolCallEvent;
-          const cliKey = Object.keys(tce.tool_call)[0];
-          if (!cliKey) return;
-          const payload = tce.tool_call[cliKey];
+          const cliKey = toolKey(tce.tool_call);
+          if (!cliKey || isHiddenCall(cliKey)) return;
+          const payload = tce.tool_call[cliKey] as CursorToolPayload;
+          const siblingId = tce.tool_call["toolCallId"];
+          const callId =
+            tce.call_id ??
+            (typeof siblingId === "string" ? siblingId : undefined) ??
+            `${cliKey}-${toolCalls.size}`;
+          let call = toolCalls.get(callId);
+          if (!call) {
+            call = { cliKey, payload, done: false };
+            toolCalls.set(callId, call);
+          }
           if (tce.subtype === "started") {
+            // Text after a tool call is a new segment of the answer.
             segmentText = "";
-            closeThinkingBlock();
-            appendThinking(formatToolActivity(cliKey, payload));
+            closeOpenBlock();
+            // A file change is a write row or an edit row depending on its result.
+            if (!needsResultToChooseRow(cliKey)) addToolCall(callId, call);
             return;
           }
           if (tce.subtype === "completed") {
-            const err =
-              payload.result?.error?.message ??
-              payload.result?.rejected?.reason;
-            if (err) appendThinking(`\n${err}`);
-            closeThinkingBlock();
+            call.payload = payload;
+            call.done = true;
+            if (!call.piId) addToolCall(callId, call);
+            if (call.piId) {
+              toolResults.set(call.piId, mapResult(cliKey, payload, piDiff));
+            }
           }
         }
       });
@@ -722,9 +749,7 @@ function streamCursorCli(
               session.chatId &&
               allowResumeFallback &&
               !timedOut &&
-              !output.content.some(
-                (block) => block.type === "text" && block.text.length > 0,
-              )
+              !hasVisibleOutput()
             ) {
               session.chatId = undefined;
               session.workspace = undefined;
@@ -754,11 +779,7 @@ function streamCursorCli(
             return;
           }
 
-          if (
-            !output.content.some(
-              (block) => block.type === "text" && block.text.length > 0,
-            )
-          ) {
+          if (!hasVisibleOutput()) {
             output.stopReason = "error";
             output.errorMessage = malformedLines
               ? `Cursor CLI produced no assistant output (${malformedLines} malformed stream lines)`
@@ -775,8 +796,18 @@ function streamCursorCli(
             session.workspace = workspacePath;
             session.dirty = true;
           }
+          // A tool call that never reported a result still needs one for Pi to show.
+          for (const call of toolCalls.values()) {
+            if (call.piId && !call.done) {
+              toolResults.set(call.piId, unfinishedResult());
+            }
+          }
+          const reason = output.content.some((block) => block.type === "toolCall")
+            ? "toolUse"
+            : "stop";
+          output.stopReason = reason;
           setTiming();
-          stream.push({ type: "done", reason: "stop", message: output });
+          stream.push({ type: "done", reason, message: output });
           stream.end();
           resolve();
         });
@@ -956,6 +987,7 @@ export default async function (pi: ExtensionAPI) {
     });
 
   registerCursorProvider();
+  registerCursorToolRows(pi);
 
   /** What is wrong with the model list, for a notice; undefined when it is fine. */
   const modelListProblem = (): string | undefined => {
