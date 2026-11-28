@@ -58,7 +58,7 @@ Published as [`@jiah-liu/pi-cursor-provider`](https://www.npmjs.com/package/@jia
 
 | Requirement | Details |
 |---|---|
-| [Pi Coding Agent](https://github.com/badlogic/pi-mono) | `npm install -g @mariozechner/pi-coding-agent` (v0.53.0+; v0.77+ recommended) |
+| [Pi Coding Agent](https://github.com/badlogic/pi-mono) | `npm install -g @earendil-works/pi-coding-agent` (v0.86.0+) |
 | [Cursor Agent CLI](https://cursor.com/docs/cli/overview) | Installed and on `PATH` (or `CURSOR_AGENT_PATH`). Tested with CLI `2026.08.11`. |
 | Cursor account | Free or paid; available models depend on your subscription |
 

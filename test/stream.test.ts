@@ -13,7 +13,7 @@ import test from "node:test";
 import type {
   ExtensionAPI,
   ProviderConfig,
-} from "@mariozechner/pi-coding-agent";
+} from "@earendil-works/pi-coding-agent";
 import extension from "../index.js";
 
 const cli = `#!/usr/bin/env node

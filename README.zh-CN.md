@@ -58,7 +58,7 @@
 
 | 要求 | 详情 |
 |---|---|
-| [Pi Coding Agent](https://github.com/badlogic/pi-mono) | `npm install -g @mariozechner/pi-coding-agent`（v0.53.0+；推荐 v0.77+） |
+| [Pi Coding Agent](https://github.com/badlogic/pi-mono) | `npm install -g @earendil-works/pi-coding-agent`（v0.86.0+） |
 | [Cursor Agent CLI](https://cursor.com/docs/cli/overview) | 已安装且位于 `PATH` 中（或设置 `CURSOR_AGENT_PATH`）。已使用 CLI `2026.08.11` 测试。 |
 | Cursor 账户 | 免费或付费账户；可用模型取决于你的订阅 |
 
