@@ -176,65 +176,65 @@ export function mapCall(
     case "shellToolCall":
       return {
         name: CURSOR_TOOL.bash,
-        args: { command: text(args["command"]) ?? "" },
+        args: { command: text(args.command) ?? "" },
       };
     case "readToolCall": {
       const mapped: Record<string, unknown> = {
-        path: text(args["path"]) ?? "",
+        path: text(args.path) ?? "",
       };
-      const offset = count(args["offset"]);
-      const limit = count(args["limit"]);
-      if (offset !== undefined) mapped["offset"] = offset;
-      if (limit !== undefined) mapped["limit"] = limit;
+      const offset = count(args.offset);
+      const limit = count(args.limit);
+      if (offset !== undefined) mapped.offset = offset;
+      if (limit !== undefined) mapped.limit = limit;
       return { name: CURSOR_TOOL.read, args: mapped };
     }
     case "editToolCall":
     case "writeToolCall": {
-      const path = text(args["path"]) ?? "";
-      const success = record(payload.result?.["success"]);
+      const path = text(args.path) ?? "";
+      const success = record(payload.result?.success);
       const created =
         cliKey === "writeToolCall" ||
         (success !== undefined &&
-          success["beforeFullFileContent"] === undefined);
+          success.beforeFullFileContent === undefined);
       if (!created) return { name: CURSOR_TOOL.edit, args: { path } };
       const content =
-        text(success?.["afterFullFileContent"]) ??
-        text(args["streamContent"]) ??
-        text(args["contents"]) ??
-        text(args["content"]) ??
+        text(success?.afterFullFileContent) ??
+        text(args.streamContent) ??
+        text(args.contents) ??
+        text(args.content) ??
         "";
       return { name: CURSOR_TOOL.write, args: { path, content } };
     }
     case "globToolCall": {
       const mapped: Record<string, unknown> = {
-        pattern: text(args["globPattern"]) ?? text(args["glob_pattern"]) ?? "",
+        pattern: text(args.globPattern) ?? text(args.glob_pattern) ?? "",
       };
       const path =
-        text(args["targetDirectory"]) ?? text(args["target_directory"]);
-      if (path) mapped["path"] = path;
+        text(args.targetDirectory) ?? text(args.target_directory);
+      if (path) mapped.path = path;
       return { name: CURSOR_TOOL.find, args: mapped };
     }
     case "grepToolCall": {
       const mapped: Record<string, unknown> = {
-        pattern: text(args["pattern"]) ?? "",
+        pattern: text(args.pattern) ?? "",
       };
-      const path = text(args["path"]);
-      const glob = text(args["glob"]);
-      if (path) mapped["path"] = path;
-      if (glob) mapped["glob"] = glob;
+      const path = text(args.path);
+      const glob = text(args.glob);
+      if (path) mapped.path = path;
+      if (glob) mapped.glob = glob;
       return { name: CURSOR_TOOL.grep, args: mapped };
     }
     case "lsToolCall": {
       const path =
-        text(args["path"]) ??
-        text(args["targetDirectory"]) ??
-        text(args["target_directory"]);
+        text(args.path) ??
+        text(args.targetDirectory) ??
+        text(args.target_directory);
       return { name: CURSOR_TOOL.ls, args: path ? { path } : {} };
     }
     case "deleteToolCall":
       return {
         name: CURSOR_TOOL.delete,
-        args: { path: text(args["path"]) ?? "" },
+        args: { path: text(args.path) ?? "" },
       };
     default: {
       const input = cliKey === "function" ? functionArgs(payload) : args;
@@ -347,7 +347,7 @@ function failureText(value: unknown): string {
     const found = text(obj[key]);
     if (found) return found;
   }
-  const output = [text(obj["stderr"]), text(obj["stdout"])]
+  const output = [text(obj.stderr), text(obj.stdout)]
     .filter((part): part is string => Boolean(part))
     .join("");
   return output.trim() ? output : brief(obj, 400);
@@ -355,8 +355,8 @@ function failureText(value: unknown): string {
 
 function shellText(result: Record<string, unknown>): string {
   return (
-    text(result["interleavedOutput"]) ??
-    `${text(result["stdout"]) ?? ""}${text(result["stderr"]) ?? ""}`
+    text(result.interleavedOutput) ??
+    `${text(result.stdout) ?? ""}${text(result.stderr) ?? ""}`
   );
 }
 
@@ -367,36 +367,36 @@ function filePath(file: unknown): string {
 function grepText(success: Record<string, unknown>): string {
   const lines: string[] = [];
   const shown = (entry: Record<string, unknown>) => {
-    const content = record(entry["content"]);
-    for (const file of Array.isArray(content?.["matches"])
-      ? content["matches"]
+    const content = record(entry.content);
+    for (const file of Array.isArray(content?.matches)
+      ? content.matches
       : []) {
       const group = record(file);
-      for (const match of Array.isArray(group?.["matches"])
-        ? group["matches"]
+      for (const match of Array.isArray(group?.matches)
+        ? group.matches
         : []) {
         const hit = record(match);
         if (!hit) continue;
-        const marker = hit["isContextLine"] === true ? "-" : ":";
+        const marker = hit.isContextLine === true ? "-" : ":";
         lines.push(
-          `${filePath(group?.["file"])}${marker}${hit["lineNumber"] ?? "?"}${marker} ${text(hit["content"]) ?? ""}`,
+          `${filePath(group?.file)}${marker}${hit.lineNumber ?? "?"}${marker} ${text(hit.content) ?? ""}`,
         );
       }
     }
-    for (const file of Array.isArray(content?.["files"])
-      ? content["files"]
+    for (const file of Array.isArray(content?.files)
+      ? content.files
       : []) {
-      lines.push(filePath(record(file)?.["path"] ?? file));
+      lines.push(filePath(record(file)?.path ?? file));
     }
   };
   for (const entry of Object.values(
-    record(success["workspaceResults"]) ?? {},
+    record(success.workspaceResults) ?? {},
   )) {
     const workspace = record(entry);
     if (workspace) shown(workspace);
   }
   if (lines.length > 0) return lines.join("\n");
-  const known = record(success["workspaceResults"]) !== undefined;
+  const known = record(success.workspaceResults) !== undefined;
   return known ? "No matches found" : brief(success, 2000);
 }
 
@@ -412,8 +412,8 @@ function listText(success: Record<string, unknown>): string {
       .map(
         (item) =>
           text(item) ??
-          text(record(item)?.["name"]) ??
-          text(record(item)?.["path"]) ??
+          text(record(item)?.name) ??
+          text(record(item)?.path) ??
           brief(item),
       )
       .join("\n");
@@ -431,7 +431,7 @@ function genericText(success: Record<string, unknown>): string {
 
 function executionMs(result: Record<string, unknown>): number | undefined {
   return (
-    count(result["executionTime"]) ?? count(result["localExecutionTimeMs"])
+    count(result.executionTime) ?? count(result.localExecutionTimeMs)
   );
 }
 
@@ -469,9 +469,9 @@ export function mapResult(
   const result = payload.result;
   if (!result) return unfinishedResult();
 
-  const success = record(result["success"]);
-  const failure = result["failure"] ?? result["error"] ?? result["rejected"];
-  const rejected = result["rejected"] !== undefined && success === undefined;
+  const success = record(result.success);
+  const failure = result.failure ?? result.error ?? result.rejected;
+  const rejected = result.rejected !== undefined && success === undefined;
 
   if (success !== undefined && failure === undefined) {
     switch (cliKey) {
@@ -488,23 +488,23 @@ export function mapResult(
         );
       }
       case "readToolCall":
-        return finish(text(success["content"]) ?? "", "head", false);
+        return finish(text(success.content) ?? "", "head", false);
       case "editToolCall":
       case "writeToolCall": {
-        const after = text(success["afterFullFileContent"]);
-        const before = text(success["beforeFullFileContent"]);
+        const after = text(success.afterFullFileContent);
+        const before = text(success.beforeFullFileContent);
         const path =
-          text(success["path"]) ?? text(payload.args?.["path"]) ?? "";
+          text(success.path) ?? text(payload.args?.path) ?? "";
         if (before === undefined) {
           return finish(
-            text(success["message"]) ?? `Wrote ${path}`,
+            text(success.message) ?? `Wrote ${path}`,
             "head",
             false,
           );
         }
         const changed = diff(before, after ?? "");
         return {
-          text: text(success["message"]) ?? `Edited ${path}`,
+          text: text(success.message) ?? `Edited ${path}`,
           isError: false,
           details: {
             diff: capDiff(changed.diff),
@@ -513,7 +513,7 @@ export function mapResult(
         };
       }
       case "globToolCall": {
-        const files = Array.isArray(success["files"]) ? success["files"] : [];
+        const files = Array.isArray(success.files) ? success.files : [];
         return finish(
           files.length > 0
             ? files.map(filePath).join("\n")
@@ -528,9 +528,9 @@ export function mapResult(
         return finish(listText(success), "head", false);
       case "deleteToolCall": {
         const path =
-          text(success["path"]) ??
-          text(success["deletedFile"]) ??
-          text(payload.args?.["path"]) ??
+          text(success.path) ??
+          text(success.deletedFile) ??
+          text(payload.args?.path) ??
           "";
         return finish(`Deleted ${path}`, "head", false);
       }
@@ -544,8 +544,8 @@ export function mapResult(
   if (cliKey === "shellToolCall") {
     const detail = record(failure) ?? {};
     const output = shellText(detail).trim();
-    const exitCode = count(detail["exitCode"]);
-    const signal = text(detail["signal"]);
+    const exitCode = count(detail.exitCode);
+    const signal = text(detail.signal);
     const status = rejected
       ? `Cursor did not run this command: ${reason}`
       : signal

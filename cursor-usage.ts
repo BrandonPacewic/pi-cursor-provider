@@ -44,10 +44,10 @@ export function parseCursorUsage(value: unknown): CursorUsage | undefined {
   if (typeof value !== "object" || value === null) return undefined;
   const raw = value as Record<string, unknown>;
   const usage = {
-    inputTokens: count(raw["inputTokens"]),
-    outputTokens: count(raw["outputTokens"]),
-    cacheReadTokens: count(raw["cacheReadTokens"]),
-    cacheWriteTokens: count(raw["cacheWriteTokens"]),
+    inputTokens: count(raw.inputTokens),
+    outputTokens: count(raw.outputTokens),
+    cacheReadTokens: count(raw.cacheReadTokens),
+    cacheWriteTokens: count(raw.cacheWriteTokens),
   };
   if (
     usage.inputTokens === undefined ||

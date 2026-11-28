@@ -38,7 +38,7 @@ export const CURSOR_PROMPT_NOTE =
   "them, use your own equivalent tool (Read, Shell, Edit, Write).";
 
 export function systemPromptMode(
-  value = process.env["CURSOR_PI_SYSTEM_PROMPT"],
+  value = process.env.CURSOR_PI_SYSTEM_PROMPT,
 ): SystemPromptMode {
   const normalized = value?.trim().toLowerCase();
   if (normalized === "off" || normalized === "full") return normalized;

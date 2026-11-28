@@ -641,7 +641,7 @@ test("/cursor-models re-runs discovery and re-registers the provider", async () 
       (loaded.registrations[0].models ?? []).map((model) => model.id),
       ["auto", "composer-2.5"],
     );
-    process.env["TEST_MODELS"] =
+    process.env.TEST_MODELS =
       "auto - Auto\ncomposer-2.5 - Composer 2.5\ncomposer-2.5-fast - Composer 2.5 Fast\ngemini-9 - Gemini 9";
     await loaded.commands.get("cursor-models")?.handler("", loaded.ctx);
     assert.equal(loaded.registrations.length, 2);

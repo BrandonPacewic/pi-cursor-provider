@@ -259,7 +259,7 @@ test("proxy tools hand back what Cursor reported and always terminate", async ()
   assert.equal(ls.terminate, true);
   assert.equal(ls.isError, false);
   assert.match(ls.content[0].text, /notes\.txt/);
-  assert.equal(typeof ls.details?.["cursorElapsedMs"], "number");
+  assert.equal(typeof ls.details?.cursorElapsedMs, "number");
 
   const grep = await execute(run, calls[2].id);
   assert.equal(grep.content[0].text, "notes.txt:2: beta needle");
@@ -281,7 +281,7 @@ test("proxy tools hand back what Cursor reported and always terminate", async ()
   const edit = await execute(run, calls[4].id);
   assert.equal(edit.name, "cursor_edit");
   assert.deepEqual(calls[4].arguments, { path: "/work/created.txt" });
-  const diff = String(edit.details?.["diff"]);
+  const diff = String(edit.details?.diff);
   assert.match(diff, /^-1 hello$/m);
   assert.match(diff, /^\+1 goodbye$/m);
 
@@ -384,7 +384,7 @@ test("a tool call without a held result terminates with an error", async () => {
   assert.ok(tool);
   const result = await tool.execute("nobody-holds-this", { command: "x" });
   assert.equal(result.terminate, true);
-  assert.equal(result.details?.["cursorFailed"], true);
+  assert.equal(result.details?.cursorFailed, true);
   assert.match(result.content[0].text, /no result/);
 });
 
@@ -572,7 +572,7 @@ test("an unknown Cursor tool becomes a generic row with a summary", () => {
     { name: "cursor_tool", args: { tool: "broken", summary: "{not json" } },
   );
   assert.equal(
-    mapCall("somethingNewToolCall", { args: {} }).args["tool"],
+    mapCall("somethingNewToolCall", { args: {} }).args.tool,
     "somethingNew",
   );
 });
@@ -624,9 +624,9 @@ test("edit results carry a diff in Pi's format", () => {
     piDiff,
   );
   assert.equal(result.isError, false);
-  assert.match(String(result.details["diff"]), /^-2 b$/m);
-  assert.match(String(result.details["diff"]), /^\+2 c$/m);
-  assert.equal(result.details["firstChangedLine"], 2);
+  assert.match(String(result.details.diff), /^-2 b$/m);
+  assert.match(String(result.details.diff), /^\+2 c$/m);
+  assert.equal(result.details.firstChangedLine, 2);
 });
 
 test("a very long diff is cut", () => {
@@ -646,7 +646,7 @@ test("a very long diff is cut", () => {
     },
     piDiff,
   );
-  const lines = String(result.details["diff"]).split("\n");
+  const lines = String(result.details.diff).split("\n");
   assert.equal(lines.length, 201);
   assert.match(lines.at(-1) ?? "", /more diff lines$/);
 });

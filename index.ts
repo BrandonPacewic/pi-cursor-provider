@@ -473,8 +473,8 @@ function streamCursorCli(
 
     try {
       const agentPath =
-        process.env["CURSOR_AGENT_PATH"] ??
-        process.env["AGENT_PATH"] ??
+        process.env.CURSOR_AGENT_PATH ??
+        process.env.AGENT_PATH ??
         "agent";
 
       const workspacePath = process.cwd();
@@ -504,10 +504,10 @@ function streamCursorCli(
 
       if (chatId) args.push("--resume", chatId);
 
-      if (process.env["CURSOR_AGENT_TRUST"] === "1") {
+      if (process.env.CURSOR_AGENT_TRUST === "1") {
         args.push("--trust", "--approve-mcps");
       }
-      if (process.env["CURSOR_AGENT_FORCE"] === "1") {
+      if (process.env.CURSOR_AGENT_FORCE === "1") {
         args.push("--force");
       }
 
@@ -731,7 +731,7 @@ function streamCursorCli(
           const cliKey = toolKey(tce.tool_call);
           if (!cliKey || isHiddenCall(cliKey)) return;
           const payload = tce.tool_call[cliKey] as CursorToolPayload;
-          const siblingId = tce.tool_call["toolCallId"];
+          const siblingId = tce.tool_call.toolCallId;
           const callId =
             tce.call_id ??
             (typeof siblingId === "string" ? siblingId : undefined) ??
@@ -934,7 +934,7 @@ function runAgentStatus(agentPath: string): Promise<string> {
 
 export default async function (pi: ExtensionAPI) {
   const agentPath =
-    process.env["CURSOR_AGENT_PATH"] ?? process.env["AGENT_PATH"] ?? "agent";
+    process.env.CURSOR_AGENT_PATH ?? process.env.AGENT_PATH ?? "agent";
   let permissionsPrompted = false;
   // Pi can run more than one AgentSession through the same provider
   // registration. The main conversation and Firstmate's supervision branch
@@ -983,13 +983,13 @@ export default async function (pi: ExtensionAPI) {
     );
     if (!choice) return;
 
-    delete process.env["CURSOR_AGENT_FORCE"];
+    delete process.env.CURSOR_AGENT_FORCE;
     if (choice === "Keep safe defaults") {
-      delete process.env["CURSOR_AGENT_TRUST"];
+      delete process.env.CURSOR_AGENT_TRUST;
     } else {
-      process.env["CURSOR_AGENT_TRUST"] = "1";
+      process.env.CURSOR_AGENT_TRUST = "1";
       if (choice === "Trust workspace and allow writes")
-        process.env["CURSOR_AGENT_FORCE"] = "1";
+        process.env.CURSOR_AGENT_FORCE = "1";
     }
     ctx.ui.notify(`Cursor permissions updated for this Pi process.`, "info");
   };
@@ -1093,7 +1093,7 @@ export default async function (pi: ExtensionAPI) {
     }
     if (
       ctx.model?.provider === "cursor" &&
-      process.env["CURSOR_AGENT_TRUST"] !== "1" &&
+      process.env.CURSOR_AGENT_TRUST !== "1" &&
       !permissionsPrompted
     )
       await promptPermissions(ctx);
@@ -1116,7 +1116,7 @@ export default async function (pi: ExtensionAPI) {
   pi.on("model_select", async (event, ctx) => {
     if (
       event.model.provider === "cursor" &&
-      process.env["CURSOR_AGENT_TRUST"] !== "1" &&
+      process.env.CURSOR_AGENT_TRUST !== "1" &&
       !permissionsPrompted
     )
       await promptPermissions(ctx);
