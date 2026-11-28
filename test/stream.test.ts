@@ -337,3 +337,46 @@ test("maps Luna's extended and off thinking levels to Cursor variants", async ()
   const off = await run(flags, undefined, undefined, { modelId });
   assert.equal(off.args[off.args.indexOf("--model") + 1], "gpt-5.6-luna-none");
 });
+
+const piSystemMessage = {
+  role: "system",
+  content: "",
+  timestamp: 0,
+  sections: {
+    tools: "<tools>\n- bash: Execute bash commands\n</tools>",
+    rules: "<rules>\n- Use bash for file operations\n</rules>",
+    project_context: "<project_context>\nNever use the em dash\n</project_context>",
+    skills: "<skills>demo skill at /work/SKILL.md</skills>",
+  },
+};
+
+test("a fresh chat gets Pi's project instructions and skills but not Pi's tool text, and a resumed chat does not resend them", async () => {
+  const first = {
+    messages: [piSystemMessage, { role: "user", content: "hello", timestamp: 1 }],
+  };
+  const second = {
+    messages: [
+      piSystemMessage,
+      { role: "user", content: "hello", timestamp: 1 },
+      { role: "assistant", content: [{ type: "text", text: "partial" }], timestamp: 2 },
+      { role: "user", content: "again", timestamp: 3 },
+    ],
+  };
+  const { calls } = await run({ TEST_SUCCESS: "1" }, first, second);
+  assert.equal(calls.length, 2);
+  assert.match(calls[0].prompt, /^\[System\]\n/);
+  assert.match(calls[0].prompt, /Never use the em dash/);
+  assert.match(calls[0].prompt, /demo skill at \/work\/SKILL\.md/);
+  assert.equal(calls[0].prompt.includes("Use bash for file operations"), false);
+  assert.equal(calls[1].prompt.includes("[System]"), false);
+  assert.equal(calls[1].prompt, "again");
+});
+
+test("CURSOR_PI_SYSTEM_PROMPT=off sends no system block", async () => {
+  const { prompt } = await run(
+    { TEST_SUCCESS: "1", CURSOR_PI_SYSTEM_PROMPT: "off" },
+    { messages: [piSystemMessage, { role: "user", content: "hello", timestamp: 1 }] },
+  );
+  assert.equal(prompt.includes("[System]"), false);
+});
+

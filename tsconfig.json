@@ -5,7 +5,12 @@
     "moduleResolution": "NodeNext",
     "strict": true,
     "skipLibCheck": true,
-    "noEmit": true
+    "noEmit": true,
+    "rewriteRelativeImportExtensions": true
   },
-  "include": ["index.ts", "test/**/*.ts"]
+  "include": [
+    "index.ts",
+    "*.ts",
+    "test/**/*.ts"
+  ]
 }

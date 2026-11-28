@@ -40,6 +40,7 @@ import type {
   ExtensionAPI,
   ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
+import { cursorSystemPrompt } from "./system-prompt.ts";
 
 // ---------------------------------------------------------------------------
 // Model definitions
@@ -538,9 +539,8 @@ async function serializeContext(
 ): Promise<string> {
   const lines: string[] = [];
 
-  if (context.systemPrompt) {
-    lines.push(`[System]\n${context.systemPrompt}\n`);
-  }
+  const systemPrompt = cursorSystemPrompt(context);
+  if (systemPrompt) lines.push(`[System]\n${systemPrompt}\n`);
 
   for (const msg of context.messages) {
     if (msg.role === "user") {
