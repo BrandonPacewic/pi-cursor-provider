@@ -19,6 +19,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `/cursor-models` refreshes the model list; a warning says when discovery failed or a variant cannot be selected.
 - `CURSOR_AGENT_DISCOVERY_TIMEOUT_MS`.
 
+### Fixed
+
+- A fast lane's `off` level selects the `none` fast variant (`gpt-6-sol-none-fast`, `gpt-6-luna-none-fast`, `gpt-6.1-terra-none-fast`) instead of leaving it unreachable.
+
 ## [0.3.0]
 
 ### Changed

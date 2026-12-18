@@ -208,12 +208,14 @@ export function pickFrom(
     return fallbackId;
   }
 
+  const fastLane = defs.every((d) => parseCursorModelId(d.id).fast);
+
   // When the catalog offers a no-reasoning variant, prefer it for actual "off" turns.
   // Registration still uses the provider default for the model label.
   if (!reasoning && !preferProviderDefault) {
     const noneVariant = defs.find((def) => {
       const parsed = parseCursorModelId(def.id);
-      return !parsed.fast && parsed.effort === "none";
+      return parsed.fast === fastLane && parsed.effort === "none";
     });
     if (noneVariant) return noneVariant.id;
   }
@@ -224,7 +226,7 @@ export function pickFrom(
   for (const def of defs) {
     const parsed = parseCursorModelId(def.id);
     let score = 0;
-    if (parsed.fast) score -= 100;
+    if (parsed.fast !== fastLane) score -= 100;
     if (familyHasThinking && wantThinking) {
       score += parsed.thinking ? 50 : -50;
     } else if (parsed.thinking) {

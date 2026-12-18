@@ -9,7 +9,7 @@ import {
   parseAgentModelsOutput,
 } from "../models.js";
 
-// `agent models` as of Cursor CLI 2026.11.22: 112 variants in 25 families.
+// `agent models` as of Cursor CLI 2026.12.15: 180 variants in 31 families.
 const fixture = readFileSync(
   join(import.meta.dirname, "..", "..", "test", "fixtures", "agent-models.txt"),
   "utf8",
@@ -19,7 +19,7 @@ const catalog = new ModelCatalog(defs);
 const models = catalog.providerModels();
 
 test("the fixture is the whole `agent models` list", () => {
-  assert.equal(defs.length, 112);
+  assert.equal(defs.length, 180);
 });
 
 test("every Cursor variant can be selected from some registered model", () => {
@@ -29,20 +29,27 @@ test("every Cursor variant can be selected from some registered model", () => {
   );
 });
 
-test("the 25 families gain a fast lane where Cursor has fast variants and a no-thinking lane where thinking hides an effort ladder", () => {
+test("the 31 families gain a fast lane where Cursor has fast variants and a no-thinking lane where thinking hides an effort ladder", () => {
   const ids = models.map((model) => model.id);
-  assert.equal(ids.length, 31);
+  assert.equal(ids.length, 43);
   for (const id of [
     "composer-2.5-fast",
     "claude-opus-5-5-fast",
+    "gpt-6.2-sol-fast",
+    "gpt-6.1-sol-fast",
+    "gpt-6-sol-fast",
+    "gpt-6.1-terra-fast",
+    "gpt-6-luna-fast",
     "claude-opus-5-no-thinking",
     "claude-opus-4-8-no-thinking",
     "claude-sonnet-5-no-thinking",
+    "claude-4.6-sonnet-no-thinking",
     "claude-haiku-5-5-no-thinking",
   ])
     assert.ok(ids.includes(id), id);
-  // Sonnet 4.6 has one plain variant, which the main lane already reaches at "off".
-  assert.equal(ids.includes("claude-4.6-sonnet-no-thinking"), false);
+  // Opus 5.5 and Sonnet 5.5 have no thinking variants, so their main lanes already reach every effort.
+  assert.equal(ids.includes("claude-opus-5-5-no-thinking"), false);
+  assert.equal(ids.includes("claude-sonnet-5-5-no-thinking"), false);
 });
 
 test("model ids and names are unique and clean", () => {
@@ -104,9 +111,85 @@ test("no-thinking lanes select the plain effort ladder and main lanes keep selec
   );
 });
 
-test("off still prefers the no-reasoning variant", () => {
+test("off still prefers the no-reasoning variant, in the fast lane too", () => {
   assert.equal(catalog.toCursorId("gpt-5.6-luna"), "gpt-5.6-luna-none");
   assert.equal(catalog.toCursorId("gpt-5.6-luna", "max"), "gpt-5.6-luna-max");
+  assert.equal(catalog.toCursorId("gpt-6-sol"), "gpt-6-sol-none");
+  assert.equal(catalog.toCursorId("gpt-6-sol-fast"), "gpt-6-sol-none-fast");
+  assert.equal(catalog.toCursorId("gpt-6-luna-fast"), "gpt-6-luna-none-fast");
+  assert.equal(
+    catalog.toCursorId("gpt-6.1-terra-fast"),
+    "gpt-6.1-terra-none-fast",
+  );
+  assert.equal(
+    catalog.toCursorId("gpt-6-sol-fast", "max"),
+    "gpt-6-sol-max-fast",
+  );
+});
+
+test("Opus 5.5 offers exactly the efforts Cursor lists, plain and fast", () => {
+  const levels = ["low", "medium", "high"] as const;
+  for (const level of levels) {
+    assert.equal(
+      catalog.toCursorId("claude-opus-5-5", level),
+      `claude-opus-5-5-${level}`,
+    );
+    assert.equal(
+      catalog.toCursorId("claude-opus-5-5-fast", level),
+      `claude-opus-5-5-${level}-fast`,
+    );
+  }
+  for (const id of ["claude-opus-5-5", "claude-opus-5-5-fast"]) {
+    const model = models.find((candidate) => candidate.id === id);
+    assert.equal(model?.reasoning, true, id);
+    assert.equal(model?.thinkingLevelMap, undefined, id);
+  }
+  assert.equal(
+    models.find((model) => model.id === "claude-opus-5-5")?.name,
+    "Claude Opus 5.5 1M (Cursor)",
+  );
+  assert.equal(
+    models.find((model) => model.id === "claude-opus-5-5-fast")?.name,
+    "Claude Opus 5.5 1M Fast (Cursor)",
+  );
+});
+
+test("a model Cursor adds later is registered on every level it lists without a code change", () => {
+  const astra = [
+    "gpt-6.3-astra-low - GPT-6.3 Astra Low",
+    "gpt-6.3-astra-low-fast - GPT-6.3 Astra Low Fast",
+    "gpt-6.3-astra-medium - GPT-6.3 Astra Medium",
+    "gpt-6.3-astra-medium-fast - GPT-6.3 Astra Medium Fast",
+    "gpt-6.3-astra-high - GPT-6.3 Astra High",
+    "gpt-6.3-astra-high-fast - GPT-6.3 Astra High Fast",
+    "gpt-6.3-astra-xhigh - GPT-6.3 Astra Extra High",
+    "gpt-6.3-astra-xhigh-fast - GPT-6.3 Astra Extra High Fast",
+    "gpt-6.3-astra-max - GPT-6.3 Astra Max",
+    "gpt-6.3-astra-max-fast - GPT-6.3 Astra Max Fast",
+  ].join("\n");
+  const grown = new ModelCatalog(
+    parseAgentModelsOutput(`${fixture}\n${astra}\n`),
+  );
+  assert.deepEqual(
+    grown.unreachable().map((def) => def.id),
+    [],
+  );
+  const ids = grown.providerModels().map((model) => model.id);
+  assert.ok(ids.includes("gpt-6.3-astra"));
+  assert.ok(ids.includes("gpt-6.3-astra-fast"));
+  assert.equal(
+    grown.toCursorId("gpt-6.3-astra", "xhigh"),
+    "gpt-6.3-astra-xhigh",
+  );
+  assert.equal(grown.toCursorId("gpt-6.3-astra", "max"), "gpt-6.3-astra-max");
+  assert.equal(
+    grown.toCursorId("gpt-6.3-astra-fast", "max"),
+    "gpt-6.3-astra-max-fast",
+  );
+  const model = grown
+    .providerModels()
+    .find((candidate) => candidate.id === "gpt-6.3-astra");
+  assert.deepEqual(model?.thinkingLevelMap, { xhigh: "xhigh", max: "max" });
 });
 
 test("a variant that cannot be told apart from another is reported, not dropped silently", () => {

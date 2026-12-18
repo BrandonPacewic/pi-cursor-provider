@@ -32,17 +32,49 @@ claude-opus-4-8-thinking-medium - Claude Opus 4.8 1M Medium Thinking
 claude-opus-4-8-thinking-high - Claude Opus 4.8 1M Thinking
 claude-opus-4-8-thinking-xhigh - Claude Opus 4.8 1M Extra High Thinking
 claude-opus-4-8-thinking-max - Claude Opus 4.8 1M Max Thinking
-gemini-4-neon-low - Gemini 4 Neon  Low
-gemini-4-neon-medium - Gemini 4 Neon  Medium
-gemini-4-neon-high - Gemini 4 Neon  High
-gemini-4-neon-xhigh - Gemini 4 Neon  Extra High
-gemini-4-carbon-low - Gemini 4 Carbon  Low
-gemini-4-carbon-medium - Gemini 4 Carbon  Medium
-gemini-4-carbon-high - Gemini 4 Carbon  High
-gemini-4-hydrogen-low - Gemini 4 Hydrogen  Low
-gemini-4-hydrogen-medium - Gemini 4 Hydrogen  Medium
-gemini-4-hydrogen-high - Gemini 4 Hydrogen  High
-gemini-4-hydrogen-xhigh - Gemini 4 Hydrogen  Extra High
+gemini-4-neon-low - Gemini Neon Low
+gemini-4-neon-medium - Gemini Neon Medium
+gemini-4-neon-high - Gemini Neon High
+gemini-4-neon-xhigh - Gemini Neon Extra High
+gpt-6.2-sol-low - GPT-6.2 Sol Low
+gpt-6.2-sol-low-fast - GPT-6.2 Sol Low Fast
+gpt-6.2-sol-medium - GPT-6.2 Sol Medium
+gpt-6.2-sol-medium-fast - GPT-6.2 Sol Medium Fast
+gpt-6.2-sol-high - GPT-6.2 Sol High
+gpt-6.2-sol-high-fast - GPT-6.2 Sol High Fast
+gpt-6.2-sol-xhigh - GPT-6.2 Sol Extra High
+gpt-6.2-sol-xhigh-fast - GPT-6.2 Sol Extra High Fast
+gpt-6.2-sol-max - GPT-6.2 Sol Max
+gpt-6.2-sol-max-fast - GPT-6.2 Sol Max Fast
+gpt-6.1-sol-low - GPT-6.1 Sol Low
+gpt-6.1-sol-low-fast - GPT-6.1 Sol Low Fast
+gpt-6.1-sol-medium - GPT-6.1 Sol Medium
+gpt-6.1-sol-medium-fast - GPT-6.1 Sol Medium Fast
+gpt-6.1-sol-high - GPT-6.1 Sol High
+gpt-6.1-sol-high-fast - GPT-6.1 Sol High Fast
+gpt-6.1-sol-xhigh - GPT-6.1 Sol Extra High
+gpt-6.1-sol-xhigh-fast - GPT-6.1 Sol Extra High Fast
+gpt-6.1-sol-max - GPT-6.1 Sol Max
+gpt-6.1-sol-max-fast - GPT-6.1 Sol Max Fast
+gpt-6-sol-none - GPT-6 Sol None
+gpt-6-sol-none-fast - GPT-6 Sol None Fast
+gpt-6-sol-low - GPT-6 Sol Low
+gpt-6-sol-low-fast - GPT-6 Sol Low Fast
+gpt-6-sol-medium - GPT-6 Sol Medium
+gpt-6-sol-medium-fast - GPT-6 Sol Medium Fast
+gpt-6-sol-high - GPT-6 Sol High
+gpt-6-sol-high-fast - GPT-6 Sol High Fast
+gpt-6-sol-xhigh - GPT-6 Sol Extra High
+gpt-6-sol-xhigh-fast - GPT-6 Sol Extra High Fast
+gpt-6-sol-max - GPT-6 Sol Max
+gpt-6-sol-max-fast - GPT-6 Sol Max Fast
+gemini-4-carbon-low - Gemini Carbon Low
+gemini-4-carbon-medium - Gemini Carbon Medium
+gemini-4-carbon-high - Gemini Carbon High
+gemini-4-hydrogen-low - Gemini Hydrogen Low
+gemini-4-hydrogen-medium - Gemini Hydrogen Medium
+gemini-4-hydrogen-high - Gemini Hydrogen High
+gemini-4-hydrogen-xhigh - Gemini Hydrogen Extra High
 gpt-5.6-sol-none - GPT-5.6 Sol 1M None
 gpt-5.6-sol-low - GPT-5.6 Sol 1M Low
 gpt-5.6-sol-medium - GPT-5.6 Sol 1M
@@ -54,15 +86,27 @@ gpt-5.5-extra-high - GPT-5.5 1M Extra High
 gemini-3.8-flash-low - Gemini 3.8 Flash Low
 gemini-3.8-flash-medium - Gemini 3.8 Flash Medium
 gemini-3.8-flash-high - Gemini 3.8 Flash High
+gpt-6.1-terra-none - GPT-6.1 Terra None
+gpt-6.1-terra-none-fast - GPT-6.1 Terra None Fast
+gpt-6.1-terra-low - GPT-6.1 Terra Low
+gpt-6.1-terra-low-fast - GPT-6.1 Terra Low Fast
+gpt-6.1-terra-medium - GPT-6.1 Terra Medium
+gpt-6.1-terra-medium-fast - GPT-6.1 Terra Medium Fast
+gpt-6.1-terra-high - GPT-6.1 Terra High
+gpt-6.1-terra-high-fast - GPT-6.1 Terra High Fast
+gpt-6.1-terra-xhigh - GPT-6.1 Terra Extra High
+gpt-6.1-terra-xhigh-fast - GPT-6.1 Terra Extra High Fast
+gpt-6.1-terra-max - GPT-6.1 Terra Max
+gpt-6.1-terra-max-fast - GPT-6.1 Terra Max Fast
 gpt-5.6-terra-none - GPT-5.6 Terra 1M None
 gpt-5.6-terra-low - GPT-5.6 Terra 1M Low
 gpt-5.6-terra-medium - GPT-5.6 Terra 1M
 gpt-5.6-terra-high - GPT-5.6 Terra 1M High
-claude-sonnet-5-5-low - Claude Sonnet 5.5  Low
-claude-sonnet-5-5-medium - Claude Sonnet 5.5  Medium
-claude-sonnet-5-5-high - Claude Sonnet 5.5  High
-claude-sonnet-5-5-xhigh - Claude Sonnet 5.5  Extra High
-claude-sonnet-5-5-max - Claude Sonnet 5.5  Max
+claude-sonnet-5-5-low - Claude Sonnet 5.5 Low
+claude-sonnet-5-5-medium - Claude Sonnet 5.5 Medium
+claude-sonnet-5-5-high - Claude Sonnet 5.5 High
+claude-sonnet-5-5-xhigh - Claude Sonnet 5.5 Extra High
+claude-sonnet-5-5-max - Claude Sonnet 5.5 Max
 claude-sonnet-5-low - Claude Sonnet 5 1M Low
 claude-sonnet-5-medium - Claude Sonnet 5 1M Medium
 claude-sonnet-5-high - Claude Sonnet 5 1M
@@ -71,8 +115,15 @@ claude-sonnet-5-max - Claude Sonnet 5 1M Max
 claude-sonnet-5-thinking-low - Claude Sonnet 5 1M Low Thinking
 claude-sonnet-5-thinking-medium - Claude Sonnet 5 1M Medium Thinking
 claude-sonnet-5-thinking-max - Claude Sonnet 5 1M Max Thinking
+claude-4.6-sonnet-low - Claude Sonnet 4.6 1M Low
 claude-4.6-sonnet-medium - Claude Sonnet 4.6 1M
+claude-4.6-sonnet-high - Claude Sonnet 4.6 1M High
+claude-4.6-sonnet-max - Claude Sonnet 4.6 1M Max
+claude-4.6-sonnet-low-thinking - Claude Sonnet 4.6 1M Low Thinking
 claude-4.6-sonnet-medium-thinking - Claude Sonnet 4.6 1M Thinking
+claude-4.6-sonnet-high-thinking - Claude Sonnet 4.6 1M High Thinking
+claude-4.6-sonnet-max-thinking - Claude Sonnet 4.6 1M Max Thinking
+gpt-5.4-none - GPT-5.4 1M None
 gpt-5.4-low - GPT-5.4 1M Low
 gpt-5.4-medium - GPT-5.4 1M
 gpt-5.4-high - GPT-5.4 1M High
@@ -80,6 +131,18 @@ gpt-5.4-xhigh - GPT-5.4 1M Extra High
 gpt-5.2-low - GPT-5.2 Low
 gpt-5.2-high - GPT-5.2 High
 gpt-5.2-xhigh - GPT-5.2 Extra High
+gpt-6-luna-none - GPT-6 Luna None
+gpt-6-luna-none-fast - GPT-6 Luna None Fast
+gpt-6-luna-low - GPT-6 Luna Low
+gpt-6-luna-low-fast - GPT-6 Luna Low Fast
+gpt-6-luna-medium - GPT-6 Luna Medium
+gpt-6-luna-medium-fast - GPT-6 Luna Medium Fast
+gpt-6-luna-high - GPT-6 Luna High
+gpt-6-luna-high-fast - GPT-6 Luna High Fast
+gpt-6-luna-xhigh - GPT-6 Luna Extra High
+gpt-6-luna-xhigh-fast - GPT-6 Luna Extra High Fast
+gpt-6-luna-max - GPT-6 Luna Max
+gpt-6-luna-max-fast - GPT-6 Luna Max Fast
 gpt-5.6-luna-none - GPT-5.6 Luna 1M None
 gpt-5.6-luna-low - GPT-5.6 Luna 1M Low
 gpt-5.6-luna-medium - GPT-5.6 Luna 1M
@@ -95,18 +158,23 @@ gpt-5.4-nano-low - GPT-5.4 Nano Low
 gpt-5.4-nano-medium - GPT-5.4 Nano
 gpt-5.4-nano-high - GPT-5.4 Nano High
 gpt-5.4-nano-xhigh - GPT-5.4 Nano Extra High
-claude-haiku-5-5-low - Claude Haiku 5.5  Low No Thinking
-claude-haiku-5-5-medium - Claude Haiku 5.5  Medium No Thinking
-claude-haiku-5-5-high - Claude Haiku 5.5  High No Thinking
-claude-haiku-5-5-xhigh - Claude Haiku 5.5  Extra High No Thinking
-claude-haiku-5-5-max - Claude Haiku 5.5  Max No Thinking
-claude-haiku-5-5-thinking-low - Claude Haiku 5.5  Low
-claude-haiku-5-5-thinking-medium - Claude Haiku 5.5  Medium
-claude-haiku-5-5-thinking-high - Claude Haiku 5.5  High
-claude-haiku-5-5-thinking-xhigh - Claude Haiku 5.5  Extra High
-claude-haiku-5-5-thinking-max - Claude Haiku 5.5  Max
+claude-haiku-5-5-low - Claude Haiku 5.5 Low No Thinking
+claude-haiku-5-5-medium - Claude Haiku 5.5 Medium No Thinking
+claude-haiku-5-5-high - Claude Haiku 5.5 High No Thinking
+claude-haiku-5-5-xhigh - Claude Haiku 5.5 Extra High No Thinking
+claude-haiku-5-5-max - Claude Haiku 5.5 Max No Thinking
+claude-haiku-5-5-thinking-low - Claude Haiku 5.5 Low
+claude-haiku-5-5-thinking-medium - Claude Haiku 5.5 Medium
+claude-haiku-5-5-thinking-high - Claude Haiku 5.5 High
+claude-haiku-5-5-thinking-xhigh - Claude Haiku 5.5 Extra High
+claude-haiku-5-5-thinking-max - Claude Haiku 5.5 Max
 gpt-5.1-low - GPT-5.1 Low
 gpt-5.1 - GPT-5.1
 gpt-5.1-high - GPT-5.1 High
 gemini-3.5-flash - Gemini 3.5 Flash
-gpt-5-mini - GPT-5 Mini
+glm-5p3-low - GLM 5.3 Low
+glm-5p3-high - GLM 5.3 High
+glm-5p3-max - GLM 5.3 Max
+glm-5p3-flash-low - GLM 5.3 Flash Low
+glm-5p3-flash-high - GLM 5.3 Flash High
+glm-5p3-flash-max - GLM 5.3 Flash Max
