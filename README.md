@@ -214,25 +214,41 @@ Models with thinking or multiple effort variants are marked as reasoning models 
 
 ### Model reference table
 
-Subset of families. Use the **Family ID** with `/model cursor/<id>`, and add `-fast` or `-no-thinking` for the other lanes. The live list comes from `agent models`.
+Every family `agent models` listed for Cursor CLI 2026.12.15. Use the **Family ID** with `/model cursor/<id>`, and the ids in **Other lanes** for the fast and no-thinking variants. **Cursor effort levels** are the levels Cursor lists; `xhigh` and `max` appear in Pi only where Cursor lists them. Where Cursor lists no `none` level, Pi's `off` selects a non-thinking default, usually `medium`. The live list for your account comes from `agent models`.
 
-| Family ID | Example CLI ids | Name |
-|---|---|---|
-| `auto` | `auto` | Auto |
-| `composer-2.5` | `composer-2.5`, `composer-2.5-fast` | Composer 2.5 |
-| `claude-opus-4-8` | `claude-opus-4-8-medium`, `…-thinking-high` | Claude Opus 4.8 |
-| `claude-opus-5` | `claude-opus-5-medium`, `…-thinking-high` | Claude Opus 5 |
-| `claude-sonnet-5` | `claude-sonnet-5-medium`, `…-thinking-high` | Claude Sonnet 5 |
-| `claude-4.6-sonnet` | `claude-4.6-sonnet-medium`, `…-thinking` | Claude Sonnet 4.6 |
-| `claude-4.6-opus` | `claude-4.6-opus-high`, `…-thinking` | Claude Opus 4.6 |
-| `gpt-5.5` | `gpt-5.5-medium`, `gpt-5.5-high` | GPT-5.5 |
-| `gpt-5.4` | `gpt-5.4-medium`, `gpt-5.4-high` | GPT-5.4 |
-| `gpt-5.3-codex` | `gpt-5.3-codex`, `…-high`, `…-fast` | Codex 5.3 |
-| `gpt-5.2` | `gpt-5.2`, `gpt-5.2-high` | GPT-5.2 |
-| `cursor-grok-4.6` | `cursor-grok-4.6-medium`, `…-high-fast` | Cursor Grok 4.6 |
-| `gemini-3.1-pro` | `gemini-3.1-pro` | Gemini 3.1 Pro |
-| `gemini-3.7-flash` | `gemini-3.7-flash-medium` | Gemini 3.7 Flash |
-| `kimi-k3` | `kimi-k3-high`, `kimi-k3-max` | Kimi K3 |
+| Family ID | Cursor effort levels | Other lanes | Name |
+|---|---|---|---|
+| `auto` | n/a | n/a | Auto |
+| `gpt-5.3-codex` | low, medium, high, xhigh | n/a | Codex 5.3 |
+| `gpt-5.2` | low, medium, high, xhigh | n/a | GPT-5.2 |
+| `composer-2.5` | n/a | `composer-2.5-fast` | Composer 2.5 |
+| `claude-opus-5` | low, medium, high (thinking) | `claude-opus-5-no-thinking` | Claude Opus 5 1M |
+| `gpt-5.6-sol` | none, low, medium, high | n/a | GPT-5.6 Sol 1M |
+| `claude-sonnet-5` | low, medium, high, xhigh, max (thinking) | `claude-sonnet-5-no-thinking` | Claude Sonnet 5 1M |
+| `gpt-5.6-luna` | none, low, medium, high, xhigh, max | n/a | GPT-5.6 Luna 1M |
+| `claude-opus-5-5` | low, medium, high | `claude-opus-5-5-fast` | Claude Opus 5.5 1M |
+| `claude-opus-4-8` | low, medium, high, xhigh, max (thinking) | `claude-opus-4-8-no-thinking` | Claude Opus 4.8 1M |
+| `gemini-4-neon` | low, medium, high, xhigh | n/a | Gemini Neon |
+| `gpt-6.2-sol` | low, medium, high, xhigh, max | `gpt-6.2-sol-fast` | GPT-6.2 Sol |
+| `gpt-6.1-sol` | low, medium, high, xhigh, max | `gpt-6.1-sol-fast` | GPT-6.1 Sol |
+| `gpt-6-sol` | none, low, medium, high, xhigh, max | `gpt-6-sol-fast` | GPT-6 Sol |
+| `gemini-4-carbon` | low, medium, high | n/a | Gemini Carbon |
+| `gemini-4-hydrogen` | low, medium, high, xhigh | n/a | Gemini Hydrogen |
+| `gpt-5.5` | none, low, medium, high, xhigh | n/a | GPT-5.5 1M |
+| `gemini-3.8-flash` | low, medium, high | n/a | Gemini 3.8 Flash |
+| `gpt-6.1-terra` | none, low, medium, high, xhigh, max | `gpt-6.1-terra-fast` | GPT-6.1 Terra |
+| `gpt-5.6-terra` | none, low, medium, high | n/a | GPT-5.6 Terra 1M |
+| `claude-sonnet-5-5` | low, medium, high, xhigh, max | n/a | Claude Sonnet 5.5 |
+| `claude-4.6-sonnet` | low, medium, high, max (thinking) | `claude-4.6-sonnet-no-thinking` | Claude Sonnet 4.6 1M |
+| `gpt-5.4` | none, low, medium, high, xhigh | n/a | GPT-5.4 1M |
+| `gpt-6-luna` | none, low, medium, high, xhigh, max | `gpt-6-luna-fast` | GPT-6 Luna |
+| `gpt-5.4-mini` | none, low, medium, high, xhigh | n/a | GPT-5.4 Mini |
+| `gpt-5.4-nano` | none, low, medium, high, xhigh | n/a | GPT-5.4 Nano |
+| `claude-haiku-5-5` | low, medium, high, xhigh, max (thinking) | `claude-haiku-5-5-no-thinking` | Claude Haiku 5.5 |
+| `gpt-5.1` | low, medium, high | n/a | GPT-5.1 |
+| `gemini-3.5-flash` | n/a | n/a | Gemini 3.5 Flash |
+| `glm-5p3` | low, high, max | n/a | GLM 5.3 |
+| `glm-5p3-flash` | low, high, max | n/a | GLM 5.3 Flash |
 
 ---
 
