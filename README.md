@@ -287,7 +287,7 @@ agent --print --output-format stream-json --stream-partial-output \
 
 The prompt is written to **stdin** (not argv) so long sessions do not hit Linux `MAX_ARG_STRLEN` / `E2BIG`. The CLI's NDJSON stdout is read line-by-line; streaming `assistant` deltas are mapped to Pi `text_*` events, `thinking` events to `thinking_*` events, and `tool_call` events to Pi tool rows (see [Tool calls](#tool-calls)). Duplicate buffered flushes (`model_call_id` / final flush without `timestamp_ms`) are skipped; growing text snapshots are converted to suffixes.
 
-- **Multi-turn context**: The first request serialises the full Pi history as a prefixed transcript (`[User] / [Assistant] / [Tool result]`). Later requests resume the returned Cursor chat with `--resume <session_id>` and send only the latest user message. The chat ID is stored with its workspace in the Pi session and is discarded after compaction, tree navigation, forking, or a workspace mismatch. If resume fails before producing text, the provider rebuilds the chat once from the full Pi context.
+- **Multi-turn context**: The first request serialises the full Pi history as a prefixed transcript (`[User] / [Assistant] / [Tool result]`). Later requests resume the returned Cursor chat with `--resume <session_id>` and send only what that chat has not seen: every user message since the last answer and, when Pi retries a run that failed part way, the steps it had taken. The chat ID is stored with its workspace in the Pi session and is discarded after compaction, tree navigation, forking, or a workspace mismatch. If resume fails before producing text, the provider rebuilds the chat once from the full Pi context.
 - **Safety defaults**: writes and MCP auto-approval are disabled. Set `CURSOR_AGENT_FORCE=1` to allow writes, and `CURSOR_AGENT_TRUST=1` to trust the workspace and approve MCP tools.
 - **Token usage**: Cursor CLI does not expose token counts; usage is reported as 0.
 - **Cost tracking**: Models are registered with `cost: 0` since billing goes through your Cursor subscription.
@@ -300,8 +300,9 @@ Cursor runs its own tools (Shell, Read, Edit, Grep, Glob, and so on). The provid
 
 How it works:
 
-- Each Cursor tool call becomes a `toolCall` block on the assistant message, using one of the proxy tools `cursor_bash`, `cursor_read`, `cursor_write`, `cursor_edit`, `cursor_find`, `cursor_grep`, `cursor_ls`, `cursor_delete` or `cursor_tool`.
-- Cursor has already run the tool. The proxy tools do nothing but return the result Cursor reported, and they tell Pi not to call the model again for it. Pi never runs the work a second time.
+- One Cursor process answers a prompt with several model calls and runs its tools between them. Each of those rounds is a Pi message of its own, followed by its tool results, so reasoning, commentary, tool rows and the final answer show in the order they happened. The process keeps running between Pi's messages.
+- Each Cursor tool call becomes a `toolCall` block on its round's message, using one of the proxy tools `cursor_bash`, `cursor_read`, `cursor_write`, `cursor_edit`, `cursor_find`, `cursor_grep`, `cursor_ls`, `cursor_delete` or `cursor_tool`.
+- Cursor runs the tool itself. The proxy tools do nothing but wait for the result Cursor reports and return it. Pi never runs the work a second time.
 - A command that failed is shown as a failed row. A call that never finished shows that Cursor ended before it did.
 - A file Cursor created is a `write` row, a file it changed is an `edit` row with a diff. Output over Pi's usual limits is cut the way Pi cuts it.
 - The proxy tools are active only while a Cursor model is selected, so no other model is offered them.
@@ -320,8 +321,9 @@ How it works:
 
 Limits to know about:
 
-- Pi draws all of a message's text and thinking above its tool rows, so a Cursor answer that has text between tool calls shows that text together, then the rows.
-- Pi runs a message's tools only after the message ends, so rows show as pending while Cursor works and fill in together at the end.
+- Cursor cannot take a message in the middle of a run. Text you send while it works is queued as a follow-up and goes to Cursor when the run ends.
+- Switching to another provider's model during a run stops Cursor at the end of the round, and the new model goes on from there. Switching to another Cursor model takes effect with the next prompt.
+- Only the last message of a run carries token usage, because Cursor reports it once per run.
 - When a whole transcript is replayed to Cursor (a new chat, or after compaction), tool calls are included and the output of Cursor's own tools is cut to 2,000 characters.
 
 ---

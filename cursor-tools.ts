@@ -2,7 +2,7 @@
  * Cursor's own tools, as Pi tool rows.
  *
  * Cursor runs its tools itself. Pi only needs to show them. Each Cursor tool call becomes a Pi
- * `toolCall` block on the assistant message, and the result Cursor reports is held here until Pi
+ * `toolCall` block on the assistant message, and the result Cursor reports is held here for when Pi
  * "executes" that call. The proxy tools in `cursor-tool-rows.ts` execute by handing the held
  * result back, so Pi renders its normal bash, read, edit, write, find, grep and ls rows.
  *
@@ -590,31 +590,53 @@ export function toolCallId(
   return id;
 }
 
-/** Results waiting for Pi to run the proxy tool that shows them. */
+interface HeldResult {
+  result: Promise<CapturedToolResult>;
+  resolve: (result: CapturedToolResult) => void;
+}
+
+/**
+ * Results on their way from Cursor to the proxy tools that show them. A call is expected as soon as
+ * it is on a message, so a proxy tool that Pi runs before Cursor has finished waits for the result.
+ */
 export class ToolResultStore {
-  private readonly results = new Map<string, CapturedToolResult>();
+  private readonly held = new Map<string, HeldResult>();
 
   constructor(private readonly capacity = 1000) {}
 
-  set(id: string, result: CapturedToolResult): void {
-    this.results.delete(id);
-    this.results.set(id, result);
-    while (this.results.size > this.capacity) {
-      const oldest = this.results.keys().next().value;
+  expect(id: string): HeldResult {
+    const existing = this.held.get(id);
+    if (existing) return existing;
+    let resolve: HeldResult["resolve"] = () => {};
+    const result = new Promise<CapturedToolResult>((settle) => {
+      resolve = settle;
+    });
+    const entry = { result, resolve };
+    this.held.set(id, entry);
+    while (this.held.size > this.capacity) {
+      const [oldest, dropped] = this.held.entries().next().value ?? [];
       if (oldest === undefined) break;
-      this.results.delete(oldest);
+      this.held.delete(oldest);
+      dropped?.resolve(unfinishedResult());
     }
+    return entry;
   }
 
-  /** The held result for a call, removed from the store; undefined when there is none. */
-  take(id: string): CapturedToolResult | undefined {
-    const found = this.results.get(id);
-    this.results.delete(id);
-    return found;
+  set(id: string, result: CapturedToolResult): void {
+    this.expect(id).resolve(result);
+  }
+
+  /** The result for a call once Cursor has reported it, handed over once; undefined for an unknown call. */
+  async take(id: string): Promise<CapturedToolResult | undefined> {
+    const entry = this.held.get(id);
+    if (!entry) return undefined;
+    const result = await entry.result;
+    this.held.delete(id);
+    return result;
   }
 
   get size(): number {
-    return this.results.size;
+    return this.held.size;
   }
 }
 

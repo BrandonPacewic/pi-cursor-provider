@@ -39,6 +39,7 @@
     "index.ts",
     "system-prompt.ts",
     "models.ts",
+    "cursor-run.ts",
     "cursor-tool-rows.ts",
     "cursor-tools.ts",
     "cursor-usage.ts",

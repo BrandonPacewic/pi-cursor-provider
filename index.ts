@@ -21,11 +21,10 @@
  *   CURSOR_PI_SYSTEM_PROMPT  Pi system prompt sent to Cursor: filtered (default), full or off
  */
 
-import { type ChildProcess, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createInterface } from "node:readline";
 import type {
   Api,
   AssistantMessage,
@@ -37,31 +36,16 @@ import type {
   TextContent,
   ThinkingContent,
   ToolCall,
+  UserMessage,
 } from "@earendil-works/pi-ai";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import type {
   ExtensionAPI,
   ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
+import { CursorRun, type RunItem, terminate } from "./cursor-run.ts";
 import { piDiff, registerCursorToolRows } from "./cursor-tool-rows.ts";
-import {
-  type CursorToolPayload,
-  isCursorToolName,
-  isHiddenCall,
-  mapCall,
-  mapResult,
-  needsResultToChooseRow,
-  offersTools,
-  toolCallId,
-  toolKey,
-  toolResults,
-  unfinishedResult,
-} from "./cursor-tools.ts";
-import {
-  ModelCallCounter,
-  parseCursorUsage,
-  requestUsage,
-} from "./cursor-usage.ts";
+import { isCursorToolName, offersTools, toolResults } from "./cursor-tools.ts";
 import {
   type CursorModelDef,
   ModelCatalog,
@@ -87,7 +71,6 @@ let catalog = new ModelCatalog(STATIC_MODELS);
 const DEFAULT_DISCOVERY_TIMEOUT_MS = 15_000;
 const DEFAULT_REQUEST_TIMEOUT_MS = 600_000;
 const DEFAULT_MAX_PROMPT_CHARS = 4_000_000;
-const MAX_STDERR_CHARS = 100_000;
 /** How much of a Cursor tool's output is sent back when a whole transcript is replayed. */
 const REPLAYED_CURSOR_RESULT_CHARS = 2_000;
 
@@ -109,13 +92,6 @@ function requestTimeoutMs(): number {
 
 function maxPromptChars(): number {
   return positiveEnv("CURSOR_AGENT_MAX_PROMPT_CHARS", DEFAULT_MAX_PROMPT_CHARS);
-}
-
-function terminate(child: ChildProcess): void {
-  child.kill("SIGTERM");
-  const kill = setTimeout(() => child.kill("SIGKILL"), 5_000);
-  kill.unref();
-  child.once("close", () => clearTimeout(kill));
 }
 
 function runAgentModels(agentPath: string): Promise<CursorModelDef[]> {
@@ -196,20 +172,6 @@ interface ImageBlock {
   path?: string;
 }
 
-function spawnAgentPrint(
-  agentPath: string,
-  args: string[],
-  prompt: string,
-): ChildProcess {
-  const child = spawn(agentPath, args, {
-    stdio: ["pipe", "pipe", "pipe"],
-    env: process.env,
-  });
-  child.stdin?.on("error", () => {});
-  child.stdin?.end(prompt, "utf8");
-  return child;
-}
-
 function stripDataUrlPrefix(data: string): string {
   return data.replace(/^data:[^;]+;base64,/, "").replace(/\s+/g, "");
 }
@@ -281,8 +243,23 @@ async function serializeContext(
 
   const systemPrompt = cursorSystemPrompt(context);
   if (systemPrompt) lines.push(`[System]\n${systemPrompt}\n`);
+  lines.push(...(await serializeMessages(context.messages, state)));
+  return withinPromptLimit(lines.join("\n\n"));
+}
 
-  for (const msg of context.messages) {
+function withinPromptLimit(prompt: string): string {
+  if (prompt.length > maxPromptChars()) {
+    throw new Error(`Prompt exceeds the ${maxPromptChars()} character limit`);
+  }
+  return prompt;
+}
+
+async function serializeMessages(
+  messages: Context["messages"],
+  state: PromptTempFiles,
+): Promise<string[]> {
+  const lines: string[] = [];
+  for (const msg of messages) {
     if (msg.role === "user") {
       const text =
         typeof msg.content === "string"
@@ -318,139 +295,121 @@ async function serializeContext(
     }
   }
 
-  const prompt = lines.join("\n\n");
-  if (prompt.length > maxPromptChars()) {
-    throw new Error(`Prompt exceeds the ${maxPromptChars()} character limit`);
-  }
-  return prompt;
+  return lines;
 }
 
-async function serializeLatestUserMessage(
+async function serializeUserMessages(
+  messages: UserMessage[],
+  state: PromptTempFiles,
+): Promise<string> {
+  const parts: string[] = [];
+  for (const { content } of messages) {
+    parts.push(
+      typeof content === "string"
+        ? content
+        : await serializeContentBlocks(content, state),
+    );
+  }
+  return withinPromptLimit(parts.join("\n\n"));
+}
+
+function isUserMessage(message: Context["messages"][number]): boolean {
+  return message.role === "user";
+}
+
+/** Whether a message is a step of a run, with the rest of the run still to come. */
+function isUnfinishedRound(message: AssistantMessage): boolean {
+  return (
+    message.stopReason === "toolUse" &&
+    message.content.at(-1)?.type === "toolCall"
+  );
+}
+
+/**
+ * What a resumed Cursor chat has not seen: everything after the last run that ended. That is the
+ * new user messages, of which Pi can deliver several at once, and, when Pi retries a run that
+ * failed part way, the steps it had already taken.
+ */
+async function serializeUnseen(
   context: Context,
   state: PromptTempFiles,
 ): Promise<string> {
-  const message = context.messages.findLast((msg) => msg.role === "user");
-  if (!message) return serializeContext(context, state);
-  return typeof message.content === "string"
-    ? message.content
-    : serializeContentBlocks(message.content, state);
+  const lastEnded = context.messages.findLastIndex(
+    (msg) => msg.role === "assistant" && !isUnfinishedRound(msg),
+  );
+  const after = context.messages.slice(lastEnded + 1);
+  const firstNew = after.findIndex((msg) => msg.role !== "toolResult");
+  const unseen = (firstNew === -1 ? [] : after.slice(firstNew)).filter(
+    (msg) => msg.role !== "system",
+  );
+  if (unseen.length === 0) return serializeContext(context, state);
+  if (unseen.every(isUserMessage)) {
+    return serializeUserMessages(unseen as UserMessage[], state);
+  }
+  return withinPromptLimit(
+    (await serializeMessages(unseen, state)).join("\n\n"),
+  );
+}
+
+/** The user messages at the end of the context, after everything the assistant and its tools said. */
+function trailingUserMessages(context: Context): UserMessage[] {
+  const lastOther = context.messages.findLastIndex(
+    (msg) => msg.role === "assistant" || msg.role === "toolResult",
+  );
+  return context.messages
+    .slice(lastOther + 1)
+    .filter(isUserMessage) as UserMessage[];
 }
 
 // ---------------------------------------------------------------------------
-// NDJSON event types — Cursor CLI stream-json shape
+// Sessions
 // ---------------------------------------------------------------------------
-
-interface CursorAssistantEvent {
-  type: "assistant";
-  message: {
-    role: "assistant";
-    content: Array<{ type: "text"; text: string }>;
-  };
-  session_id: string;
-  timestamp_ms?: number;
-  model_call_id?: string;
-}
-
-interface CursorToolCallEvent {
-  type: "tool_call";
-  subtype: "started" | "completed";
-  /** Cursor's id for the call; it has a newline and a suffix, see `toolCallId`. */
-  call_id?: string;
-  tool_call: Record<string, unknown>;
-}
-
-interface CursorThinkingEvent {
-  type: "thinking";
-  subtype: "delta" | "completed";
-  text?: string;
-}
-
-interface CursorResultEvent {
-  type: "result";
-  subtype: string;
-  duration_ms: number;
-  session_id?: string;
-  /** Tokens summed over every model call of the run, see cursor-usage.ts. */
-  usage?: unknown;
-}
 
 interface CursorSessionState {
   chatId?: string;
   workspace?: string;
   dirty: boolean;
+  /** The run Pi is part way through, between two of its messages. */
+  run?: CursorRun;
+  /** Messages that reached Pi's transcript during the run, to send to Cursor after it. */
+  late: UserMessage[];
+}
+
+function newCursorSession(): CursorSessionState {
+  return { dirty: false, late: [] };
 }
 
 function clearCursorSession(session: CursorSessionState): void {
   session.chatId = undefined;
   session.workspace = undefined;
   session.dirty = true;
-}
-
-type CursorStreamEvent =
-  | CursorAssistantEvent
-  | CursorToolCallEvent
-  | CursorResultEvent
-  | { type: string };
-
-function parseLine(line: string): CursorStreamEvent | null {
-  const trimmed = line.trim();
-  if (!trimmed) return null;
-  try {
-    return JSON.parse(trimmed) as CursorStreamEvent;
-  } catch {
-    return null;
-  }
-}
-
-/**
- * With --stream-partial-output, only timestamped deltas without model_call_id
- * contain new text. Buffered flushes are duplicates and must be skipped.
- * Aggregated mode (no partial flag) emits one unique assistant event per segment.
- */
-function isNewAssistantDelta(event: CursorAssistantEvent): boolean {
-  const hasTs = typeof event.timestamp_ms === "number";
-  const hasMc =
-    typeof event.model_call_id === "string" && event.model_call_id.length > 0;
-  if (hasTs || hasMc) return hasTs && !hasMc;
-  return true;
-}
-
-/**
- * Cursor may emit either true token deltas or growing snapshots of the same
- * segment. Convert a new assistant payload into the unseen suffix only.
- */
-function assistantTextDelta(previous: string, incoming: string): string {
-  if (!incoming) return "";
-  if (!previous) return incoming;
-  if (incoming === previous) return "";
-  if (incoming.startsWith(previous)) return incoming.slice(previous.length);
-  if (previous.startsWith(incoming)) return "";
-  return incoming;
+  if (session.run) session.run.keepsChat = false;
 }
 
 // ---------------------------------------------------------------------------
-// streamSimple — the custom backend for the cursor provider
+// The assistant message Pi is shown
 // ---------------------------------------------------------------------------
 
-function streamCursorCli(
-  model: Model<Api>,
-  context: Context,
-  options: SimpleStreamOptions | undefined,
-  session: CursorSessionState,
-  allowResumeFallback = true,
-): AssistantMessageEventStream {
-  const stream = createAssistantMessageEventStream();
+type TimedMessage = AssistantMessage & { duration?: number; ttft?: number };
 
-  (async () => {
-    const startTime = Date.now();
-    let firstTokenTime: number | undefined;
+/** Builds one assistant message from run items and reports each change to Pi. */
+class MessageWriter {
+  readonly output: TimedMessage;
+  private readonly startTime = Date.now();
+  private firstTokenTime: number | undefined;
+  private openBlock: TextContent | ThinkingContent | undefined;
 
-    const output: AssistantMessage & { duration?: number; ttft?: number } = {
+  constructor(
+    private readonly stream: AssistantMessageEventStream,
+    model: Model<Api>,
+    modelId: string,
+  ) {
+    this.output = {
       role: "assistant",
       content: [],
       api: model.api,
       provider: model.provider,
-      model: model.id,
+      model: modelId,
       usage: {
         input: 0,
         output: 0,
@@ -462,429 +421,305 @@ function streamCursorCli(
       stopReason: "stop",
       timestamp: Date.now(),
     };
+    stream.push({ type: "start", partial: this.output });
+  }
 
-    const setTiming = () => {
-      output.duration = Date.now() - startTime;
-      output.ttft =
-        firstTokenTime != null ? firstTokenTime - startTime : undefined;
-    };
-
-    const promptTempFiles: PromptTempFiles = { dir: null, imageCount: 0 };
-
-    try {
-      const agentPath =
-        process.env.CURSOR_AGENT_PATH ??
-        process.env.AGENT_PATH ??
-        "agent";
-
-      const workspacePath = process.cwd();
-      // A request that offers no tools is a one-off, such as the summary Pi asks for
-      // when it compacts or switches branches. It carries all the text it works on
-      // in one message, so it runs in a chat of its own. Resumed, that text would be
-      // piled onto the conversation's chat (past the point where Haiku's price
-      // steps up, for one) and the summary's question and answer would stay in it.
-      const oneShot = !offersTools(context);
-      const chatId = oneShot ? undefined : session.chatId;
-      const prompt = chatId
-        ? await serializeLatestUserMessage(context, promptTempFiles)
-        : await serializeContext(context, promptTempFiles);
-      const reasoningLevel = (options as { reasoning?: string })?.reasoning;
-      const cliModelId = catalog.toCursorId(model.id, reasoningLevel);
-
-      const args = [
-        "--print",
-        "--output-format",
-        "stream-json",
-        "--stream-partial-output",
-        "--model",
-        cliModelId,
-        "--workspace",
-        workspacePath,
-      ];
-
-      if (chatId) args.push("--resume", chatId);
-
-      if (process.env.CURSOR_AGENT_TRUST === "1") {
-        args.push("--trust", "--approve-mcps");
-      }
-      if (process.env.CURSOR_AGENT_FORCE === "1") {
-        args.push("--force");
-      }
-
-      stream.push({ type: "start", partial: output });
-
-      const child = spawnAgentPrint(agentPath, args, prompt);
-      const timeoutMs = requestTimeoutMs();
-      let timedOut = false;
-      const timeout = setTimeout(() => {
-        timedOut = true;
-        terminate(child);
-      }, timeoutMs);
-
-      const onAbort = () => {
-        terminate(child);
-      };
-      options?.signal?.addEventListener("abort", onAbort, { once: true });
-
-      let stderr = "";
-      child.stderr?.on("data", (chunk: Buffer) => {
-        stderr = `${stderr}${chunk}`.slice(-MAX_STDERR_CHARS);
-      });
-
-      let textBlockOpen = false;
-      let thinkingBlockOpen = false;
-      let currentBlockText = "";
-      let segmentText = "";
-      let responseSessionId: string | undefined;
-      let runUsage: ReturnType<typeof parseCursorUsage>;
-      const modelCalls = new ModelCallCounter();
-      let malformedLines = 0;
-      // Cursor's tool calls, by Cursor's call id, until Pi has a block for each one.
-      const toolCalls = new Map<
-        string,
-        {
-          piId?: string;
-          cliKey: string;
-          payload: CursorToolPayload;
-          done: boolean;
-        }
-      >();
-      const usedToolIds = new Set<string>();
-
-      const closeTextBlock = () => {
-        if (!textBlockOpen) return;
-        const idx = output.content.length - 1;
-        stream.push({
-          type: "text_end",
-          contentIndex: idx,
-          content: currentBlockText,
-          partial: output,
-        });
-        textBlockOpen = false;
-        currentBlockText = "";
-      };
-
-      const closeThinkingBlock = () => {
-        if (!thinkingBlockOpen) return;
-        const idx = output.content.length - 1;
-        stream.push({
-          type: "thinking_end",
-          contentIndex: idx,
-          content: currentBlockText,
-          partial: output,
-        });
-        thinkingBlockOpen = false;
-        currentBlockText = "";
-      };
-
-      const closeOpenBlock = () => {
-        closeTextBlock();
-        closeThinkingBlock();
-      };
-
-      /** Whether Cursor produced an answer or a tool call, as opposed to nothing the user can see. */
-      const hasVisibleOutput = () =>
-        output.content.some(
-          (block) =>
-            block.type === "toolCall" ||
-            (block.type === "text" && block.text.length > 0),
-        );
-
-      const appendText = (delta: string) => {
-        if (!delta) return;
-        if (firstTokenTime === undefined) firstTokenTime = Date.now();
-        closeThinkingBlock();
-        if (!textBlockOpen) {
-          output.content.push({ type: "text", text: "" });
-          const idx = output.content.length - 1;
-          stream.push({
-            type: "text_start",
-            contentIndex: idx,
-            partial: output,
-          });
-          textBlockOpen = true;
-        }
-        const idx = output.content.length - 1;
-        const textBlock = output.content[idx] as TextContent;
-        textBlock.text += delta;
-        currentBlockText += delta;
-        stream.push({
-          type: "text_delta",
-          contentIndex: idx,
-          delta,
-          partial: output,
-        });
-      };
-
-      const appendThinking = (delta: string) => {
-        if (!delta) return;
-        if (firstTokenTime === undefined) firstTokenTime = Date.now();
-        closeTextBlock();
-        if (!thinkingBlockOpen) {
-          output.content.push({ type: "thinking", thinking: "" });
-          const idx = output.content.length - 1;
-          stream.push({
-            type: "thinking_start",
-            contentIndex: idx,
-            partial: output,
-          });
-          thinkingBlockOpen = true;
-        }
-        const idx = output.content.length - 1;
-        const thinkingBlock = output.content[idx] as ThinkingContent;
-        thinkingBlock.thinking += delta;
-        currentBlockText += delta;
-        stream.push({
-          type: "thinking_delta",
-          contentIndex: idx,
-          delta,
-          partial: output,
-        });
-      };
-
-      /** A Pi tool call block for a Cursor tool call, so Pi draws it as a tool row. */
-      const addToolCall = (
-        callId: string,
-        call: { piId?: string; cliKey: string; payload: CursorToolPayload },
-      ) => {
-        if (firstTokenTime === undefined) firstTokenTime = Date.now();
-        closeOpenBlock();
-        const mapped = mapCall(call.cliKey, call.payload);
-        const id = toolCallId(callId, usedToolIds);
-        usedToolIds.add(id);
-        call.piId = id;
-        output.content.push({
-          type: "toolCall",
-          id,
-          name: mapped.name,
-          arguments: {},
-        });
-        const idx = output.content.length - 1;
-        stream.push({
-          type: "toolcall_start",
-          contentIndex: idx,
-          partial: output,
-        });
-        const block = output.content[idx] as ToolCall;
-        block.arguments = mapped.args as ToolCall["arguments"];
-        stream.push({
-          type: "toolcall_delta",
-          contentIndex: idx,
-          delta: JSON.stringify(mapped.args),
-          partial: output,
-        });
-        stream.push({
-          type: "toolcall_end",
-          contentIndex: idx,
-          toolCall: block,
-          partial: output,
-        });
-      };
-
-      const stdout = child.stdout;
-      if (!stdout) throw new Error("Cursor CLI stdout pipe is unavailable");
-      const rl = createInterface({ input: stdout, crlfDelay: Infinity });
-
-      rl.on("line", (line: string) => {
-        const event = parseLine(line);
-        if (!event) {
-          if (line.trim()) malformedLines += 1;
-          return;
-        }
-
-        if (event.type === "assistant") {
-          const ae = event as CursorAssistantEvent;
-          responseSessionId = ae.session_id || responseSessionId;
-          if (!isNewAssistantDelta(ae)) return;
-          for (const block of ae.message.content) {
-            if (block.type !== "text") continue;
-            const delta = assistantTextDelta(segmentText, block.text);
-            if (!delta) continue;
-            segmentText += delta;
-            appendText(delta);
-          }
-          return;
-        }
-
-        if (event.type === "result") {
-          responseSessionId =
-            (event as CursorResultEvent).session_id || responseSessionId;
-          runUsage = parseCursorUsage((event as CursorResultEvent).usage);
-          return;
-        }
-
-        if (event.type === "thinking") {
-          const te = event as CursorThinkingEvent;
-          if (te.subtype === "delta" && te.text) {
-            appendThinking(te.text);
-          } else if (te.subtype === "completed") {
-            closeThinkingBlock();
-          }
-          return;
-        }
-
-        if (event.type === "tool_call") {
-          const tce = event as CursorToolCallEvent;
-          // Count every call, hidden ones too: each is a model call.
-          if (tce.subtype === "started") modelCalls.toolStarted();
-          else if (tce.subtype === "completed") modelCalls.toolCompleted();
-          const cliKey = toolKey(tce.tool_call);
-          if (!cliKey || isHiddenCall(cliKey)) return;
-          const payload = tce.tool_call[cliKey] as CursorToolPayload;
-          const siblingId = tce.tool_call.toolCallId;
-          const callId =
-            tce.call_id ??
-            (typeof siblingId === "string" ? siblingId : undefined) ??
-            `${cliKey}-${toolCalls.size}`;
-          let call = toolCalls.get(callId);
-          if (!call) {
-            call = { cliKey, payload, done: false };
-            toolCalls.set(callId, call);
-          }
-          if (tce.subtype === "started") {
-            // Text after a tool call is a new segment of the answer.
-            segmentText = "";
-            closeOpenBlock();
-            // A file change is a write row or an edit row depending on its result.
-            if (!needsResultToChooseRow(cliKey)) addToolCall(callId, call);
-            return;
-          }
-          if (tce.subtype === "completed") {
-            call.payload = payload;
-            call.done = true;
-            if (!call.piId) addToolCall(callId, call);
-            if (call.piId) {
-              toolResults.set(call.piId, mapResult(cliKey, payload, piDiff));
-            }
-          }
-        }
-      });
-
-      await new Promise<void>((resolve) => {
-        let settled = false;
-        child.on("close", async (code) => {
-          if (settled) return;
-          settled = true;
-          clearTimeout(timeout);
-          options?.signal?.removeEventListener("abort", onAbort);
-
-          closeOpenBlock();
-
-          if (options?.signal?.aborted) {
-            output.stopReason = "aborted";
-            setTiming();
-            stream.push({ type: "error", reason: "aborted", error: output });
-            stream.end();
-            resolve();
-            return;
-          }
-
-          if (code !== 0 || timedOut) {
-            if (
-              chatId &&
-              allowResumeFallback &&
-              !timedOut &&
-              !hasVisibleOutput()
-            ) {
-              session.chatId = undefined;
-              session.workspace = undefined;
-              session.dirty = true;
-              const retry = streamCursorCli(
-                model,
-                context,
-                options,
-                session,
-                false,
-              );
-              for await (const event of retry) {
-                if (event.type !== "start") stream.push(event);
-              }
-              stream.end();
-              resolve();
-              return;
-            }
-            output.stopReason = "error";
-            output.errorMessage = timedOut
-              ? `Cursor CLI timed out after ${timeoutMs}ms`
-              : stderr.trim() || `Cursor CLI exited with code ${code}`;
-            setTiming();
-            stream.push({ type: "error", reason: "error", error: output });
-            stream.end();
-            resolve();
-            return;
-          }
-
-          if (!hasVisibleOutput()) {
-            output.stopReason = "error";
-            output.errorMessage = malformedLines
-              ? `Cursor CLI produced no assistant output (${malformedLines} malformed stream lines)`
-              : "Cursor CLI produced no assistant output";
-            setTiming();
-            stream.push({ type: "error", reason: "error", error: output });
-            stream.end();
-            resolve();
-            return;
-          }
-
-          if (
-            !oneShot &&
-            responseSessionId &&
-            responseSessionId !== session.chatId
-          ) {
-            session.chatId = responseSessionId;
-            session.workspace = workspacePath;
-            session.dirty = true;
-          }
-          // A tool call that never reported a result still needs one for Pi to show.
-          for (const call of toolCalls.values()) {
-            if (call.piId && !call.done) {
-              toolResults.set(call.piId, unfinishedResult());
-            }
-          }
-          // Pi reads usage as one request's size, so give it the average call.
-          if (runUsage) {
-            Object.assign(
-              output.usage,
-              requestUsage(runUsage, modelCalls.calls),
-            );
-          }
-          const reason = output.content.some(
-            (block) => block.type === "toolCall",
-          )
-            ? "toolUse"
-            : "stop";
-          output.stopReason = reason;
-          setTiming();
-          stream.push({ type: "done", reason, message: output });
-          stream.end();
-          resolve();
-        });
-
-        child.on("error", (err) => {
-          if (settled) return;
-          settled = true;
-          clearTimeout(timeout);
-          options?.signal?.removeEventListener("abort", onAbort);
-          output.stopReason = "error";
-          output.errorMessage = err.message;
-          setTiming();
-          stream.push({ type: "error", reason: "error", error: output });
-          stream.end();
-          resolve();
-        });
-      });
-    } catch (error) {
-      output.stopReason = options?.signal?.aborted ? "aborted" : "error";
-      output.errorMessage =
-        error instanceof Error ? error.message : String(error);
-      setTiming();
-      stream.push({ type: "error", reason: output.stopReason, error: output });
-      stream.end();
-    } finally {
-      await cleanupPromptTempFiles(promptTempFiles);
+  write(item: RunItem): void {
+    switch (item.type) {
+      case "text":
+        this.appendText(item.delta);
+        break;
+      case "thinking":
+        this.appendThinking(item.delta);
+        break;
+      case "toolCall":
+        this.addToolCall(item.id, item.call.name, item.call.args);
+        break;
+      default:
+        this.closeBlock();
     }
-  })();
+  }
 
+  /** Forget what was written, for a run that is started again. */
+  reset(): void {
+    this.closeBlock();
+    this.output.content = [];
+  }
+
+  done(reason: "stop" | "toolUse"): void {
+    this.closeBlock();
+    this.output.stopReason = reason;
+    this.setTiming();
+    this.stream.push({ type: "done", reason, message: this.output });
+    this.stream.end();
+  }
+
+  fail(reason: "aborted" | "error", message?: string): void {
+    this.closeBlock();
+    this.output.stopReason = reason;
+    if (message !== undefined) this.output.errorMessage = message;
+    this.setTiming();
+    this.stream.push({ type: "error", reason, error: this.output });
+    this.stream.end();
+  }
+
+  private get lastIndex(): number {
+    return this.output.content.length - 1;
+  }
+
+  private setTiming(): void {
+    this.output.duration = Date.now() - this.startTime;
+    this.output.ttft =
+      this.firstTokenTime === undefined
+        ? undefined
+        : this.firstTokenTime - this.startTime;
+  }
+
+  private closeBlock(): void {
+    const block = this.openBlock;
+    if (!block) return;
+    this.openBlock = undefined;
+    const at = { contentIndex: this.lastIndex, partial: this.output };
+    if (block.type === "text") {
+      this.stream.push({ type: "text_end", content: block.text, ...at });
+    } else {
+      this.stream.push({
+        type: "thinking_end",
+        content: block.thinking,
+        ...at,
+      });
+    }
+  }
+
+  private appendText(delta: string): void {
+    this.firstTokenTime ??= Date.now();
+    let block = this.openBlock;
+    if (block?.type !== "text") {
+      this.closeBlock();
+      block = { type: "text", text: "" };
+      this.openBlock = block;
+      this.output.content.push(block);
+      this.stream.push({
+        type: "text_start",
+        contentIndex: this.lastIndex,
+        partial: this.output,
+      });
+    }
+    block.text += delta;
+    this.stream.push({
+      type: "text_delta",
+      contentIndex: this.lastIndex,
+      delta,
+      partial: this.output,
+    });
+  }
+
+  private appendThinking(delta: string): void {
+    this.firstTokenTime ??= Date.now();
+    let block = this.openBlock;
+    if (block?.type !== "thinking") {
+      this.closeBlock();
+      block = { type: "thinking", thinking: "" };
+      this.openBlock = block;
+      this.output.content.push(block);
+      this.stream.push({
+        type: "thinking_start",
+        contentIndex: this.lastIndex,
+        partial: this.output,
+      });
+    }
+    block.thinking += delta;
+    this.stream.push({
+      type: "thinking_delta",
+      contentIndex: this.lastIndex,
+      delta,
+      partial: this.output,
+    });
+  }
+
+  /** A Pi tool call block for a Cursor tool call, so Pi draws it as a tool row. */
+  private addToolCall(
+    id: string,
+    name: string,
+    args: Record<string, unknown>,
+  ): void {
+    this.firstTokenTime ??= Date.now();
+    this.closeBlock();
+    const block: ToolCall = { type: "toolCall", id, name, arguments: {} };
+    this.output.content.push(block);
+    const at = { contentIndex: this.lastIndex, partial: this.output };
+    this.stream.push({ type: "toolcall_start", ...at });
+    block.arguments = args as ToolCall["arguments"];
+    this.stream.push({
+      type: "toolcall_delta",
+      delta: JSON.stringify(args),
+      ...at,
+    });
+    this.stream.push({ type: "toolcall_end", toolCall: block, ...at });
+  }
+}
+
+// ---------------------------------------------------------------------------
+// streamSimple: the custom backend for the cursor provider
+// ---------------------------------------------------------------------------
+
+/** Start Cursor on what its chat has not seen, or on `messages` when they are given. */
+async function startRun(
+  model: Model<Api>,
+  context: Context,
+  options: SimpleStreamOptions | undefined,
+  session: CursorSessionState,
+  messages?: UserMessage[],
+): Promise<CursorRun> {
+  // A request that offers no tools is a one-off, such as the summary Pi asks for
+  // when it compacts or switches branches. It carries all the text it works on
+  // in one message, so it runs in a chat of its own. Resumed, that text would be
+  // piled onto the conversation's chat (past the point where Haiku's price
+  // steps up, for one) and the summary's question and answer would stay in it.
+  const oneShot = !offersTools(context);
+  const chatId = oneShot ? undefined : session.chatId;
+  const reasoningLevel = (options as { reasoning?: string })?.reasoning;
+  const promptTempFiles: PromptTempFiles = { dir: null, imageCount: 0 };
+  try {
+    let prompt: string;
+    if (!chatId) prompt = await serializeContext(context, promptTempFiles);
+    else if (messages) {
+      prompt = await serializeUserMessages(messages, promptTempFiles);
+    } else prompt = await serializeUnseen(context, promptTempFiles);
+
+    const args = [
+      "--print",
+      "--output-format",
+      "stream-json",
+      "--stream-partial-output",
+      "--model",
+      catalog.toCursorId(model.id, reasoningLevel),
+      "--workspace",
+      process.cwd(),
+    ];
+    if (chatId) args.push("--resume", chatId);
+    if (process.env.CURSOR_AGENT_TRUST === "1") {
+      args.push("--trust", "--approve-mcps");
+    }
+    if (process.env.CURSOR_AGENT_FORCE === "1") {
+      args.push("--force");
+    }
+
+    return new CursorRun({
+      agentPath:
+        process.env.CURSOR_AGENT_PATH ?? process.env.AGENT_PATH ?? "agent",
+      args,
+      // Delivered on stdin (not argv): a single Linux argv cannot exceed
+      // MAX_ARG_STRLEN (131072), and long Pi sessions hit that during compaction.
+      prompt,
+      modelId: model.id,
+      resumedChatId: chatId,
+      timeoutMs: requestTimeoutMs(),
+      signal: options?.signal,
+      showTools: !oneShot,
+      results: toolResults,
+      diff: piDiff,
+      onClose: () => void cleanupPromptTempFiles(promptTempFiles),
+    });
+  } catch (error) {
+    await cleanupPromptTempFiles(promptTempFiles);
+    throw error;
+  }
+}
+
+/** Write the run's next message to `stream`: up to the end of a round, or to the end of the run. */
+async function streamNextMessage(
+  stream: AssistantMessageEventStream,
+  model: Model<Api>,
+  context: Context,
+  options: SimpleStreamOptions | undefined,
+  session: CursorSessionState,
+): Promise<void> {
+  const oneShot = !offersTools(context);
+  let run = oneShot ? undefined : session.run;
+  if (!oneShot) session.run = undefined;
+  // A new request after an abort is a new prompt, not the rest of the aborted run.
+  if (run?.stopped && !options?.signal?.aborted) run = undefined;
+
+  const writer = new MessageWriter(stream, model, run?.modelId ?? model.id);
+  if (!run && options?.signal?.aborted) {
+    writer.fail("aborted");
+    return;
+  }
+
+  try {
+    if (run) session.late.push(...trailingUserMessages(context));
+    else {
+      if (!oneShot) session.late = [];
+      run = await startRun(model, context, options, session);
+    }
+
+    for (;;) {
+      const item = await run.next();
+      if (item?.type === "roundEnd") {
+        session.run = run;
+        writer.done("toolUse");
+        return;
+      }
+      if (item) {
+        writer.write(item);
+        continue;
+      }
+
+      const outcome = run.outcome;
+      if (outcome?.kind === "aborted") {
+        writer.fail("aborted");
+        return;
+      }
+      if (outcome?.kind === "failed") {
+        if (!run.resumedChatId || !outcome.canRetry) {
+          writer.fail("error", outcome.message);
+          return;
+        }
+        // The chat could not be resumed: rebuild it once from the full Pi context.
+        clearCursorSession(session);
+        writer.reset();
+        run = await startRun(model, context, options, session);
+        continue;
+      }
+
+      if (
+        !oneShot &&
+        run.keepsChat &&
+        run.chatId &&
+        run.chatId !== session.chatId
+      ) {
+        session.chatId = run.chatId;
+        session.workspace = process.cwd();
+        session.dirty = true;
+      }
+      Object.assign(writer.output.usage, run.usage);
+
+      if (oneShot || session.late.length === 0) {
+        writer.done("stop");
+        return;
+      }
+      const late = session.late;
+      session.late = [];
+      writer.write({ type: "blockEnd" });
+      run = await startRun(model, context, options, session, late);
+    }
+  } catch (error) {
+    writer.fail(
+      options?.signal?.aborted ? "aborted" : "error",
+      error instanceof Error ? error.message : String(error),
+    );
+  }
+}
+
+function streamCursorCli(
+  model: Model<Api>,
+  context: Context,
+  options: SimpleStreamOptions | undefined,
+  session: CursorSessionState,
+): AssistantMessageEventStream {
+  const stream = createAssistantMessageEventStream();
+  void streamNextMessage(stream, model, context, options, session);
   return stream;
 }
 
@@ -943,7 +778,7 @@ export default async function (pi: ExtensionAPI) {
   // per id and reserve the main state for the session lifecycle hooks below.
   const branchSessions = new Map<string, CursorSessionState>();
   let mainSessionId: string | undefined;
-  let mainSession: CursorSessionState = { dirty: false };
+  let mainSession = newCursorSession();
 
   const sessionForRequest = (
     options: SimpleStreamOptions | undefined,
@@ -964,10 +799,16 @@ export default async function (pi: ExtensionAPI) {
 
     let session = branchSessions.get(requestSessionId);
     if (!session) {
-      session = { dirty: false };
+      session = newCursorSession();
       branchSessions.set(requestSessionId, session);
     }
     return session;
+  };
+
+  const stopAllRuns = () => {
+    for (const session of [mainSession, ...branchSessions.values()]) {
+      session.run?.stop();
+    }
   };
 
   const promptPermissions = async (ctx: ExtensionContext) => {
@@ -1071,9 +912,10 @@ export default async function (pi: ExtensionAPI) {
     // A new main session also starts a new supervision branch. Drop all
     // secondary states so a branch from a prior main session cannot survive a
     // /new, /resume, /fork, reload, or process restart.
+    stopAllRuns();
     branchSessions.clear();
     mainSessionId = ctx.sessionManager.getSessionId();
-    mainSession = { dirty: false };
+    mainSession = newCursorSession();
     const reason = (event as { reason?: string }).reason;
     if (reason !== "new" && reason !== "fork") {
       for (const entry of ctx.sessionManager.getEntries()) {
@@ -1101,7 +943,28 @@ export default async function (pi: ExtensionAPI) {
     if (problem && ctx.hasUI) ctx.ui.notify(problem, "warning");
   });
 
-  pi.on("turn_end", () => {
+  // Cursor cannot take a message in the middle of a run. As a follow-up it waits in Pi's queue until
+  // the run is over, where the user can see it and take it back; steering would put it into the
+  // transcript between two rounds that never saw it.
+  pi.on("input", async (event, ctx) => {
+    if (event.streamingBehavior !== "steer") return { action: "continue" };
+    if (ctx.model?.provider !== "cursor") return { action: "continue" };
+    pi.sendUserMessage(
+      [{ type: "text", text: event.text }, ...(event.images ?? [])],
+      {
+        deliverAs: "followUp",
+        expandPromptTemplates: event.source !== "extension",
+      },
+    );
+    return { action: "handled" };
+  });
+
+  pi.on("agent_end", () => mainSession.run?.stop());
+  pi.on("session_shutdown", stopAllRuns);
+
+  pi.on("turn_end", (_event, ctx) => {
+    // Another provider takes over from here, so Cursor must not go on working beside it.
+    if (ctx.model?.provider !== "cursor") mainSession.run?.stop();
     if (!mainSession.dirty) return;
     pi.appendEntry("cursor-session", {
       chatId: mainSession.chatId ?? null,

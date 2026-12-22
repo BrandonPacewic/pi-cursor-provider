@@ -21,6 +21,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Reasoning, commentary, tool rows and the final answer show in the order they happened. Each round of a Cursor run is a Pi message of its own instead of the whole run being one message, which Pi drew with all text above all tool rows.
+- Every message queued during a run reaches Cursor. A resumed chat was sent only the last one.
+- Aborting before Cursor starts no longer starts it.
 - A fast lane's `off` level selects the `none` fast variant (`gpt-6-sol-none-fast`, `gpt-6-luna-none-fast`, `gpt-6.1-terra-none-fast`) instead of leaving it unreachable.
 
 ## [0.3.0]

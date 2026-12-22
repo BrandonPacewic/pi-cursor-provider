@@ -64,9 +64,19 @@ type ToolDefinition = {
 
 type Handler = (event: unknown, ctx: unknown) => unknown;
 
+interface ReplayContext {
+  tools?: unknown[];
+  messages: unknown[];
+}
+
 interface Replay {
   events: AssistantMessageEvent[];
+  /** The run's messages, one per round and the answer. */
+  messages: AssistantMessage[];
+  /** All of the messages' blocks, in order, with the last message's other fields. */
   message: AssistantMessage;
+  /** What Pi got from running each tool call, in order. */
+  results: Awaited<ReturnType<ToolDefinition["execute"]>>[];
   prompt: string;
   tools: Map<string, ToolDefinition>;
   handlers: Map<string, Handler[]>;
@@ -75,10 +85,14 @@ interface Replay {
 
 let pending = Promise.resolve();
 
+const offeredTools = [
+  { name: "cursor_bash", description: "Run a shell command", parameters: {} },
+];
+
 /** Run the provider against a fake Cursor CLI that prints `eventLines`, and collect what Pi gets. */
 function replay(
   eventLines: string,
-  context: unknown = { messages: [{ role: "user", content: "go" }] },
+  context: ReplayContext = { messages: [{ role: "user", content: "go" }] },
 ): Promise<Replay> {
   const result = pending.then(() => replayUnsafe(eventLines, context));
   pending = result.then(
@@ -90,7 +104,7 @@ function replay(
 
 async function replayUnsafe(
   eventLines: string,
-  context: unknown,
+  context: ReplayContext,
 ): Promise<Replay> {
   const dir = await mkdtemp(join(tmpdir(), "pi-cursor-tool-rows-"));
   const agentPath = join(dir, "agent.mjs");
@@ -140,18 +154,58 @@ async function replayUnsafe(
       provider: "cursor",
       id: "auto",
     } as Parameters<typeof provider.streamSimple>[0];
-    const stream = provider.streamSimple(
-      model,
-      context as Parameters<typeof provider.streamSimple>[1],
-      undefined,
-    );
     const events: AssistantMessageEvent[] = [];
-    for await (const event of stream) events.push(event);
-    const message = await stream.result();
+    const messages: AssistantMessage[] = [];
+    const results: Replay["results"] = [];
+    const transcript = [...context.messages];
+    // What Pi's agent loop does: run a message's tools, then ask for the next message.
+    for (;;) {
+      const stream = provider.streamSimple(
+        model,
+        {
+          tools: offeredTools,
+          ...context,
+          messages: transcript,
+        } as unknown as Parameters<typeof provider.streamSimple>[1],
+        undefined,
+      );
+      for await (const event of stream) events.push(event);
+      const reply = await stream.result();
+      messages.push(reply);
+      transcript.push(reply);
+      if (reply.stopReason !== "toolUse") break;
+      const round = await Promise.all(
+        toolCalls(reply).map(async (call) => {
+          const result = await tools
+            .get(call.name)
+            ?.execute(call.id, call.arguments);
+          assert.ok(result, `no proxy tool ${call.name}`);
+          return { call, result };
+        }),
+      );
+      for (const { call, result } of round) {
+        results.push(result);
+        transcript.push({
+          role: "toolResult",
+          toolCallId: call.id,
+          toolName: call.name,
+          content: result.content,
+        });
+      }
+      if (round.every(({ result }) => result.terminate)) break;
+    }
+    const last = messages.at(-1);
+    assert.ok(last);
+    const message = {
+      ...last,
+      content: messages.flatMap((reply) => reply.content),
+    };
     const prompt = await readFile(join(dir, "prompt.txt"), "utf8");
     return {
       events,
+      messages,
       message,
+      results,
       prompt,
       tools,
       handlers,
@@ -174,11 +228,10 @@ function toolCalls(message: AssistantMessage) {
 }
 
 async function execute(run: Replay, id: string) {
-  const call = toolCalls(run.message).find((block) => block.id === id);
-  assert.ok(call, `no tool call ${id}`);
-  const tool = run.tools.get(call.name);
-  assert.ok(tool, `no proxy tool ${call.name}`);
-  const result = await tool.execute(id, call.arguments);
+  const index = toolCalls(run.message).findIndex((block) => block.id === id);
+  const call = toolCalls(run.message)[index];
+  const result = run.results[index];
+  assert.ok(call && result, `no tool call ${id}`);
   // What Pi does with the result: let handlers adjust it.
   let isError = false;
   for (const handler of run.handlers.get("tool_result") ?? []) {
@@ -198,7 +251,7 @@ async function execute(run: Replay, id: string) {
 test("a real Cursor run becomes native tool call blocks in order", async () => {
   const run = await replay(await fixture("cursor-tools-sequence.jsonl"));
 
-  assert.equal(run.message.stopReason, "toolUse");
+  assert.equal(run.message.stopReason, "stop");
   assert.equal(run.events.at(-1)?.type, "done");
   assert.deepEqual(
     toolCalls(run.message).map((call) => call.name),
@@ -238,6 +291,38 @@ test("a real Cursor run becomes native tool call blocks in order", async () => {
   for (const id of ids) assert.match(id, /^[A-Za-z0-9_-]{1,64}$/);
 });
 
+test("each round of a run is a message of its own, with nothing after its tool calls", async () => {
+  const sequence = await replay(await fixture("cursor-tools-sequence.jsonl"));
+  const shapes = (run: Replay) =>
+    run.messages.map((message) =>
+      message.content.map((block) => block.type).join(" "),
+    );
+  assert.deepEqual(shapes(sequence), [
+    "thinking text toolCall",
+    ...Array(6).fill("thinking toolCall"),
+    // The hidden tool discovery between these two thoughts is not a row.
+    "thinking thinking toolCall",
+    "thinking text",
+  ]);
+  assert.equal(sequence.messages.length, 9);
+  assert.deepEqual(
+    sequence.messages.map((message) => message.stopReason),
+    [...Array(8).fill("toolUse"), "stop"],
+  );
+
+  const parallel = await replay(await fixture("cursor-tools-parallel.jsonl"));
+  assert.deepEqual(shapes(parallel), [
+    "thinking toolCall toolCall toolCall",
+    "thinking text",
+  ]);
+});
+
+test("only the last message of a run carries its usage", async () => {
+  const run = await replay(await fixture("cursor-usage-two-rounds.jsonl"));
+  const totals = run.messages.map((message) => message.usage.totalTokens);
+  assert.deepEqual(totals, [...Array(totals.length - 1).fill(0), 35_606]);
+});
+
 test("the stream announces each tool call with start, delta and end events", async () => {
   const run = await replay(await fixture("cursor-tools-parallel.jsonl"));
   const kinds = run.events.map((event) => event.type);
@@ -251,12 +336,12 @@ test("the stream announces each tool call with start, delta and end events", asy
   );
 });
 
-test("proxy tools hand back what Cursor reported and always terminate", async () => {
+test("proxy tools hand back what Cursor reported and let the run go on", async () => {
   const run = await replay(await fixture("cursor-tools-sequence.jsonl"));
   const calls = toolCalls(run.message);
 
   const ls = await execute(run, calls[0].id);
-  assert.equal(ls.terminate, true);
+  assert.equal(ls.terminate, false);
   assert.equal(ls.isError, false);
   assert.match(ls.content[0].text, /notes\.txt/);
   assert.equal(typeof ls.details?.cursorElapsedMs, "number");
@@ -276,7 +361,6 @@ test("proxy tools hand back what Cursor reported and always terminate", async ()
     path: "/work/created.txt",
     content: "hello",
   });
-  assert.equal(write.terminate, true);
 
   const edit = await execute(run, calls[4].id);
   assert.equal(edit.name, "cursor_edit");
@@ -303,11 +387,6 @@ test("calls that run in parallel and fail are matched by call id", async () => {
 
   const second = await execute(run, failed.id);
   assert.equal(second.isError, true, "a failed command is shown as an error");
-  assert.equal(
-    second.terminate,
-    true,
-    "and still must not call the model again",
-  );
   assert.match(second.content[0].text, /No such file or directory/);
   assert.match(second.content[0].text, /Command exited with code 1/);
 
@@ -347,7 +426,6 @@ test("a tool call that never finishes still gets a result", async () => {
     result.content[0].text,
     /Cursor ended before this tool call finished/,
   );
-  assert.equal(result.terminate, true);
 });
 
 test("a run of only tool calls is a result, not an error", async () => {
@@ -373,7 +451,10 @@ test("a run of only tool calls is a result, not an error", async () => {
     .map((event) => JSON.stringify(event))
     .join("\n");
   const run = await replay(`${lines}\n`);
-  assert.equal(run.message.stopReason, "toolUse");
+  assert.deepEqual(
+    run.messages.map((message) => message.stopReason),
+    ["toolUse", "stop"],
+  );
   const [call] = toolCalls(run.message);
   assert.equal((await execute(run, call.id)).content[0].text, "(no output)");
 });
@@ -443,36 +524,39 @@ test("proxy tools are active only while a Cursor model is selected", async () =>
 
 test("a replayed transcript keeps tool calls and cuts Cursor's own long output", async () => {
   const long = "x".repeat(5000);
-  const run = await replay(await fixture("cursor-tools-parallel.jsonl"), {
-    messages: [
-      { role: "user", content: "first" },
-      {
-        role: "assistant",
-        content: [
-          { type: "text", text: "Looking." },
-          {
-            type: "toolCall",
-            id: "a",
-            name: "cursor_bash",
-            arguments: { command: "ls" },
-          },
-        ],
-      },
-      {
-        role: "toolResult",
-        toolCallId: "a",
-        toolName: "cursor_bash",
-        content: [{ type: "text", text: long }],
-      },
-      {
-        role: "toolResult",
-        toolCallId: "b",
-        toolName: "bash",
-        content: [{ type: "text", text: long }],
-      },
-      { role: "user", content: "second" },
-    ],
-  });
+  const run = await replay(
+    await fixture("cursor-usage-after-two-rounds.jsonl"),
+    {
+      messages: [
+        { role: "user", content: "first" },
+        {
+          role: "assistant",
+          content: [
+            { type: "text", text: "Looking." },
+            {
+              type: "toolCall",
+              id: "a",
+              name: "cursor_bash",
+              arguments: { command: "ls" },
+            },
+          ],
+        },
+        {
+          role: "toolResult",
+          toolCallId: "a",
+          toolName: "cursor_bash",
+          content: [{ type: "text", text: long }],
+        },
+        {
+          role: "toolResult",
+          toolCallId: "b",
+          toolName: "bash",
+          content: [{ type: "text", text: long }],
+        },
+        { role: "user", content: "second" },
+      ],
+    },
+  );
   assert.match(run.prompt, /\[Tool call: cursor_bash \{"command":"ls"\}\]/);
   assert.equal(run.prompt.split("[output cut]").length - 1, 1);
   assert.ok(run.prompt.includes(long), "output of Pi's own tools is not cut");
@@ -793,16 +877,29 @@ test("output over Pi's limits is cut from the end Pi would keep", () => {
   assert.equal(limitOutput("short", "head").truncation, undefined);
 });
 
-test("the result store hands each result over once and stays bounded", () => {
+test("the result store hands each result over once and stays bounded", async () => {
   const store = new ToolResultStore(2);
   const result = (text: string) => ({ text, isError: false, details: {} });
   store.set("a", result("a"));
   store.set("b", result("b"));
   store.set("c", result("c"));
-  assert.equal(store.take("a"), undefined, "the oldest was dropped");
-  assert.equal(store.take("b")?.text, "b");
-  assert.equal(store.take("b"), undefined, "taken once");
+  assert.equal(await store.take("a"), undefined, "the oldest was dropped");
+  assert.equal((await store.take("b"))?.text, "b");
+  assert.equal(await store.take("b"), undefined, "taken once");
   assert.equal(store.size, 1);
+});
+
+test("a result taken before Cursor reports it is waited for, and never hangs when dropped", async () => {
+  const store = new ToolResultStore(1);
+  store.expect("a");
+  const early = store.take("a");
+  store.set("a", { text: "late", isError: false, details: {} });
+  assert.equal((await early)?.text, "late");
+
+  store.expect("b");
+  const dropped = store.take("b");
+  store.expect("c");
+  assert.equal((await dropped)?.isError, true);
 });
 
 // ---------------------------------------------------------------------------

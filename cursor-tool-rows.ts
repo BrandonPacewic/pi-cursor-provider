@@ -3,8 +3,9 @@
  *
  * The provider puts a `toolCall` block on its assistant message for every tool Cursor ran, using
  * a proxy tool name from `cursor-tools.ts`. Pi then "executes" each one. These tools do not run
- * anything: they return the result Cursor already reported, and `terminate` tells Pi not to call
- * the model again for it. Their renderers are Pi's own, so a bash call looks like a bash call.
+ * anything: they wait for the result Cursor reports and return it. Pi then asks for the next
+ * message, which the provider reads from the same Cursor run. Their renderers are Pi's own, so a
+ * bash call looks like a bash call.
  *
  * The proxies are active only while a Cursor model is selected, so no other model is offered them.
  */
@@ -276,9 +277,7 @@ export function registerCursorToolRows(
       renderCall: spec.renderers.renderCall,
       renderResult: spec.renderers.renderResult,
       async execute(toolCallId) {
-        const held = store.take(toolCallId);
-        // Always terminate: without it Pi would call the model again to look at this result,
-        // and the model is Cursor, which would run the whole request a second time.
+        const held = await store.take(toolCallId);
         return {
           content: [
             {
@@ -291,13 +290,14 @@ export function registerCursorToolRows(
             ...held?.details,
             cursorFailed: held ? held.isError : true,
           },
-          terminate: true,
+          // A call no run knows has no run to go on with, so Pi must not ask for more.
+          terminate: held === undefined,
         };
       },
     });
   }
 
-  // A failed Cursor call still has to terminate, so it cannot throw; mark it as an error here.
+  // Throwing would lose the details a row is drawn from, so a failed call is marked here instead.
   pi.on("tool_result", async (event) => {
     if (!isCursorToolName(event.toolName)) return undefined;
     const failed = (event.details as { cursorFailed?: unknown } | undefined)
